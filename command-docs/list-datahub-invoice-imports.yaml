@@ -1,0 +1,17 @@
+# Scaffolded by tools/commanddocs from the OpenAPI spec. Curate the examples
+# (two to four, common case first), then remove draft: true.
+command: list-datahub-invoice-imports
+draft: true
+
+examples:
+  - description: "TODO: describe the common case (schema-generated example; verify every value)."
+    command: "dci list-datahub-invoice-imports"
+
+related:
+  [
+    create-datahub-dataset,
+    create-datahub-invoice-import,
+    delete-datahub-dataset,
+    delete-datahub-datasets,
+    delete-datahub-events-by-filter,
+  ]
