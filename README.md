@@ -378,6 +378,14 @@ dci list-budgets --output json
 
 `dci` reads the file on every command, so a rotated key takes effect on the next command without restarting anything. Leading and trailing whitespace is ignored, as is the byte-order mark some Windows editors add, and the file can be at most 16 KiB. If `DCI_API_KEY` is also set, it wins and the file isn't read. An empty `DCI_API_KEY_FILE=` counts as unset. If the file can't be read, is empty, or is too large, every command except help, `dci version` and shell completion stops with an error naming `DCI_API_KEY_FILE` (exit code 10). Nothing falls back to your browser login, including those three.
 
+### AI Hub hosted inference
+
+An AI Hub administrator can provide Codex and Claude Code settings that use
+`dci gateway credential`. Both clients share your DCI CLI browser session. When
+you need to sign in, open the link returned by the gateway, or run
+`dci gateway login-url` to print it. After signing in, return to your client
+and retry the request. Restart the client if it still asks you to sign in.
+
 ## Configuration
 
 Configuration is stored in your OS user config directory:

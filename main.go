@@ -678,6 +678,13 @@ func printFirstRunOnboarding(configured bool) {
 }
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "gateway" || os.Args[1] == "__gateway-login") {
+		if err := runGatewayCommand(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(run())
 }
 
