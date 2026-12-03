@@ -29,6 +29,7 @@ const (
 	gatewayConsole         = "https://console.doit.com"
 	gatewayChallengePrefix = "dci-login-v2."
 	gatewayLoginLifetime   = time.Hour
+	gatewayPendingLimit    = 32
 )
 
 var gatewayHTTP = &http.Client{
@@ -40,6 +41,13 @@ type gatewayPendingLogin struct {
 	State     string
 	Challenge string
 	Expires   time.Time
+}
+
+// gatewayListener is what gateway-login.json publishes: the key that lets a helper ask the running listener for a
+// sign-in. Only the user can read the file, so only the user's helpers can.
+type gatewayListener struct {
+	Key     string
+	Expires time.Time
 }
 
 func (pending gatewayPendingLogin) credential() string {
@@ -195,19 +203,22 @@ func writeGatewayCacheFile(dir, name string, data []byte) error {
 
 func gatewayLoginFile(dir string) string { return filepath.Join(dir, "gateway-login.json") }
 
-func activeGatewayLogin(dir string) (gatewayPendingLogin, bool) {
+// requestGatewayLogin asks the running listener for a new pending sign-in. Every helper run prints a fresh challenge,
+// so a gateway can tell a client's cached copy from a new request.
+func requestGatewayLogin(dir string) (gatewayPendingLogin, bool) {
+	var listener gatewayListener
 	var pending gatewayPendingLogin
 	data, err := os.ReadFile(gatewayLoginFile(dir))
-	if err != nil || json.Unmarshal(data, &pending) != nil || len(pending.State) != 43 || len(pending.Challenge) != 43 || !pending.Expires.After(time.Now()) {
+	if err != nil || json.Unmarshal(data, &listener) != nil || len(listener.Key) != 43 || !listener.Expires.After(time.Now()) {
 		return pending, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+gatewayCallback+"/pending", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+gatewayCallback+"/pending", nil)
 	if err != nil {
 		return pending, false
 	}
-	request.Header.Set("Authorization", "Bearer "+pending.State)
+	request.Header.Set("Authorization", "Bearer "+listener.Key)
 	client := http.Client{
 		Transport:     &http.Transport{DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -217,11 +228,15 @@ func activeGatewayLogin(dir string) (gatewayPendingLogin, bool) {
 		return pending, false
 	}
 	defer response.Body.Close()
-	return pending, response.StatusCode == http.StatusNoContent
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 1<<10)).Decode(&pending) != nil ||
+		len(pending.State) != 43 || len(pending.Challenge) != 43 {
+		return gatewayPendingLogin{}, false
+	}
+	return pending, true
 }
 
 func startGatewayLogin(dir string) (gatewayPendingLogin, error) {
-	if pending, ok := activeGatewayLogin(dir); ok {
+	if pending, ok := requestGatewayLogin(dir); ok {
 		return pending, nil
 	}
 	executable, err := os.Executable()
@@ -245,13 +260,43 @@ func startGatewayLogin(dir string) (gatewayPendingLogin, error) {
 			// Another helper may have bound the callback and still be publishing it.
 			exited = nil
 		case <-tick.C:
-			if pending, ok := activeGatewayLogin(dir); ok {
+			if pending, ok := requestGatewayLogin(dir); ok {
 				return pending, nil
 			}
 		case <-timeout.C:
 			return gatewayPendingLogin{}, errors.New("could not start DCI sign-in on localhost:8484. Close another DCI login or check the credential cache and retry")
 		}
 	}
+}
+
+// gatewayPendingFlows holds the verifier of every sign-in the listener handed out. A full set drops its oldest flow, so
+// a client that keeps asking costs memory for 32 flows at most.
+type gatewayPendingFlows struct {
+	mutex     sync.Mutex
+	verifiers map[string]string
+	order     []string
+}
+
+func (flows *gatewayPendingFlows) start(expires time.Time) gatewayPendingLogin {
+	verifier := gatewayNonce()
+	digest := sha256.Sum256([]byte(verifier))
+	pending := gatewayPendingLogin{State: gatewayNonce(), Challenge: base64.RawURLEncoding.EncodeToString(digest[:]), Expires: expires}
+	flows.mutex.Lock()
+	defer flows.mutex.Unlock()
+	if len(flows.order) == gatewayPendingLimit {
+		delete(flows.verifiers, flows.order[0])
+		flows.order = flows.order[1:]
+	}
+	flows.verifiers[pending.State] = verifier
+	flows.order = append(flows.order, pending.State)
+	return pending
+}
+
+func (flows *gatewayPendingFlows) verifier(state string) (string, bool) {
+	flows.mutex.Lock()
+	defer flows.mutex.Unlock()
+	verifier, ok := flows.verifiers[state]
+	return verifier, ok
 }
 
 func gatewayNonce() string {
@@ -266,14 +311,8 @@ func serveGatewayLogin(dir string, lifetime time.Duration) error {
 		return err
 	}
 	defer listener.Close()
-	verifier := gatewayNonce()
-	digest := sha256.Sum256([]byte(verifier))
-	pending := gatewayPendingLogin{
-		State:     gatewayNonce(),
-		Challenge: base64.RawURLEncoding.EncodeToString(digest[:]),
-		Expires:   time.Now().Add(lifetime),
-	}
-	data, err := json.Marshal(pending)
+	published := gatewayListener{Key: gatewayNonce(), Expires: time.Now().Add(lifetime)}
+	data, err := json.Marshal(published)
 	if err != nil {
 		return err
 	}
@@ -282,8 +321,9 @@ func serveGatewayLogin(dir string, lifetime time.Duration) error {
 	}
 	defer os.Remove(gatewayLoginFile(dir))
 
-	ctx, stop := context.WithDeadline(context.Background(), pending.Expires)
+	ctx, stop := context.WithDeadline(context.Background(), published.Expires)
 	defer stop()
+	flows := gatewayPendingFlows{verifiers: make(map[string]string)}
 	var exchange sync.Mutex
 	server := &http.Server{
 		ReadHeaderTimeout: 2 * time.Second,
@@ -293,15 +333,19 @@ func serveGatewayLogin(dir string, lifetime time.Duration) error {
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Referrer-Policy", "no-referrer")
-			if r.Method == http.MethodGet && r.URL.Path == "/pending" && r.Host == gatewayCallback &&
-				r.Header.Get("Authorization") == "Bearer "+pending.State && ctx.Err() == nil {
-				w.WriteHeader(http.StatusNoContent)
+			if r.Method == http.MethodPost && r.URL.Path == "/pending" && r.Host == gatewayCallback &&
+				r.Header.Get("Authorization") == "Bearer "+published.Key && ctx.Err() == nil {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(flows.start(published.Expires))
 				return
 			}
-			if r.Method != http.MethodGet || r.Host != "localhost:8484" || r.URL.Path != pending.callbackPath() {
+			state, found := strings.CutPrefix(r.URL.Path, "/oauth/callback/")
+			verifier, known := flows.verifier(state)
+			if r.Method != http.MethodGet || r.Host != "localhost:8484" || !found || !known {
 				http.NotFound(w, r)
 				return
 			}
+			pending := gatewayPendingLogin{State: state}
 			query := r.URL.Query()
 			// Older Console sign-in pages omit query state. The callback path still binds this flow to its nonce.
 			states := query["state"]

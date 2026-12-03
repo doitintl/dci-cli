@@ -106,7 +106,7 @@ func waitGatewayTestListener(t *testing.T, dir string, done <-chan error) gatewa
 		case <-timeout:
 			t.Fatal("callback listener did not become ready")
 		case <-time.After(10 * time.Millisecond):
-			if pending, ok := activeGatewayLogin(dir); ok {
+			if pending, ok := requestGatewayLogin(dir); ok {
 				return pending
 			}
 		}
@@ -133,8 +133,8 @@ func TestGatewayCallbackChecksStateAndStopsAfterSavingToken(t *testing.T) {
 	expectedChallenge.Store(pending.Challenge)
 	expectedPath.Store(pending.callbackPath())
 	again, err := startGatewayLogin(dir)
-	if err != nil || again != pending {
-		t.Fatalf("second helper did not share the pending sign-in: %v", err)
+	if err != nil || again.State == pending.State || again.Challenge == pending.Challenge || again.Expires != pending.Expires {
+		t.Fatalf("second helper did not get a fresh challenge from the running listener: %v", err)
 	}
 
 	client := &http.Client{Timeout: time.Second}
@@ -189,7 +189,7 @@ func TestGatewayCallbackStopsAtDeadline(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("callback listener did not stop at expiry")
 	}
-	if _, ok := activeGatewayLogin(dir); ok {
+	if _, ok := requestGatewayLogin(dir); ok {
 		t.Fatal("expired sign-in is still active")
 	}
 }
@@ -219,7 +219,24 @@ func TestGatewayCallbackDoesNotReplaceAnOccupiedPort(t *testing.T) {
 	if err := serveGatewayLogin(dir, time.Second); err == nil {
 		t.Fatal("callback unexpectedly bound an occupied port")
 	}
-	if _, ok := activeGatewayLogin(dir); ok {
+	if _, ok := requestGatewayLogin(dir); ok {
 		t.Fatal("callback advertised a pending sign-in despite the port conflict")
+	}
+}
+
+func TestGatewayPendingFlowsDropTheOldestWhenFull(t *testing.T) {
+	flows := gatewayPendingFlows{verifiers: make(map[string]string)}
+	first := flows.start(time.Now().Add(time.Minute))
+	var last gatewayPendingLogin
+	for range gatewayPendingLimit {
+		last = flows.start(time.Now().Add(time.Minute))
+	}
+	if _, ok := flows.verifier(first.State); ok {
+		t.Fatal("the oldest sign-in survived a full set")
+	}
+	verifier, ok := flows.verifier(last.State)
+	digest := sha256.Sum256([]byte(verifier))
+	if !ok || base64.RawURLEncoding.EncodeToString(digest[:]) != last.Challenge || len(flows.verifiers) != gatewayPendingLimit {
+		t.Fatal("the newest sign-in lost its PKCE verifier")
 	}
 }
