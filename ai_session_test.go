@@ -732,3 +732,63 @@ func TestAISessionSystemPromptStableAcrossCustomerSwitch(t *testing.T) {
 		t.Fatal("history before the new question was rewritten")
 	}
 }
+
+// TestAISessionAnnouncesMidTurnCustomerSwitch covers /customer run while a
+// turn is in flight: the turn's later commands already hit the new tenant, so
+// the model must learn about the switch in the same turn (with the results of
+// the round it happened in), not only at the user's next question — and the
+// system prompt still must not change.
+func TestAISessionAnnouncesMidTurnCustomerSwitch(t *testing.T) {
+	var captured []anthropic.MessageNewParams
+	turns := []string{
+		aiTestToolUseTurn(aiTestRunBlock("call-1", "list-budgets")),
+		aiTestTextTurn,
+		aiTestTextTurn,
+	}
+	session := newTestSession(t, turns, &scriptedRunner{})
+	session.tenantAware = true
+	// The user runs /customer while the round's command is running.
+	session.executor.runner = func(_ context.Context, _, _ []string) ([]byte, int, error) {
+		if err := os.WriteFile(customerContextPath(session.configDir), []byte("globex.com\n"), 0o600); err != nil {
+			t.Error(err)
+		}
+		session.ClearCustomerOverride()
+		return []byte(`{"budgets":[]}`), 0, nil
+	}
+	scripted := session.streamer
+	session.streamer = func(ctx context.Context, params anthropic.MessageNewParams, onDelta, onThinking func(string)) (anthropic.Message, error) {
+		captured = append(captured, params)
+		return scripted(ctx, params, onDelta, onThinking)
+	}
+
+	if err := session.Send(aiUserInput{Kind: aiInputChat, Text: "how many budgets?"}); err != nil {
+		t.Fatal(err)
+	}
+	collectTurnEvents(t, session)
+	if len(captured) != 2 {
+		t.Fatalf("captured %d requests, want 2", len(captured))
+	}
+	first, _ := json.Marshal(captured[0].System)
+	if got, _ := json.Marshal(captured[1].System); string(got) != string(first) {
+		t.Fatalf("the mid-turn switch changed the system prompt:\nfirst: %s\nlater: %s", first, got)
+	}
+	// The round's tool results carry the update, after the tool_result block.
+	results := captured[1].Messages[len(captured[1].Messages)-1]
+	if len(results.Content) != 2 || results.Content[0].OfToolResult == nil || results.Content[1].OfText == nil {
+		encoded, _ := json.Marshal(results)
+		t.Fatalf("want [tool_result, context update], got %s", encoded)
+	}
+	if text := results.Content[1].OfText.Text; !strings.Contains(text, "Session context update") || !strings.Contains(text, "globex.com") {
+		t.Fatalf("update does not name the new customer: %q", text)
+	}
+
+	// Announced once: the next question does not repeat it.
+	if err := session.Send(aiUserInput{Kind: aiInputChat, Text: "thanks"}); err != nil {
+		t.Fatal(err)
+	}
+	collectTurnEvents(t, session)
+	last, _ := json.Marshal(captured[2].Messages[len(captured[2].Messages)-1])
+	if strings.Contains(string(last), "Session context update") {
+		t.Fatalf("the switch was announced twice: %s", last)
+	}
+}
