@@ -424,19 +424,32 @@ func (s *localAISession) freezeSystemTailLocked() {
 	s.announcedContext = aiSessionContextLines(s.configDir, override)
 }
 
+// contextUpdateLocked reports a context change the model has not been told
+// about: one made outside the agent's own tool call (/customer, a re-login).
+// The frozen system prompt is then stale, so the update rides in the
+// conversation, appended where it became true. It is checked before each
+// user question and after each tool round, because /customer can run while a
+// turn is in flight: from then on the turn's commands hit the new tenant, and
+// without the update the model would report that tenant's data as the old
+// one's for the rest of the turn.
+func (s *localAISession) contextUpdateLocked() (anthropic.ContentBlockParamUnion, bool) {
+	current := aiSessionContextLines(s.configDir, s.executor.CustomerOverride())
+	if current == s.announcedContext {
+		return anthropic.ContentBlockParamUnion{}, false
+	}
+	s.announcedContext = current
+	if current == "" {
+		current = "No customer context is active.\n"
+	}
+	return anthropic.NewTextBlock("Session context update (supersedes the context in the system prompt):\n" + current), true
+}
+
 func (s *localAISession) composeUserMessageLocked(question string) anthropic.MessageParam {
 	blocks := make([]anthropic.ContentBlockParamUnion, 0, len(s.pending)+2)
 	if s.systemTail == "" {
 		s.freezeSystemTailLocked()
-	} else if current := aiSessionContextLines(s.configDir, s.executor.CustomerOverride()); current != s.announcedContext {
-		// The context changed outside the agent's own tool call (/customer,
-		// a re-login): the frozen system prompt is now stale, so the update
-		// rides in the conversation, appended where it became true.
-		if current == "" {
-			current = "No customer context is active.\n"
-		}
-		blocks = append(blocks, anthropic.NewTextBlock("Session context update (supersedes the context in the system prompt):\n"+current))
-		s.announcedContext = aiSessionContextLines(s.configDir, s.executor.CustomerOverride())
+	} else if update, changed := s.contextUpdateLocked(); changed {
+		blocks = append(blocks, update)
 	}
 	for _, injected := range s.pending {
 		blocks = append(blocks, anthropic.NewTextBlock(injected))
@@ -573,6 +586,12 @@ func (s *localAISession) runTurn(ctx context.Context, cancel context.CancelFunc,
 		usage.ToolCalls += executed
 		if len(toolResults) > 0 {
 			s.mu.Lock()
+			// A context change made while this round's commands ran goes in
+			// after the tool results (the API wants tool_result blocks first),
+			// so the model sees it before it reads on.
+			if update, changed := s.contextUpdateLocked(); changed {
+				toolResults = append(toolResults, update)
+			}
 			s.history = append(s.history, anthropic.NewUserMessage(toolResults...))
 			s.mu.Unlock()
 		}
