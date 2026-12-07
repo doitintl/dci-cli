@@ -1,47 +1,61 @@
 # Design spec: `dci auth token`, short-lived bearer tokens for DCI-protected resources
 
-Status: **long-term target, draft for CLI owner review**, not implemented.
-Written 2026-12-07. Owner approval and the auth-service work in §10 are
-expected to take a while; until both land, the existing helpers stay in
-use (§12).
+Status: **draft for CLI owner review**, not implemented. Written 2026-12-07.
+Two phases. **Phase 1** ships as soon as the CLI owners approve it and
+auth-service has deployed doiteng/omni#74691 plus two small additions
+(§10.1). **Phase 2** is a long-term target that waits on decisions only
+core-services can make (§10.2). Until phase 1 ships and customers have
+moved, the existing helpers stay in use (§12).
+
 Audited at commit `67ff800` of this repo, and against the console
-authorization server (omni `services/auth-service`) on `dev` plus its
-unmerged Flex issuer branch. Every claim about existing code cites the
+authorization server (omni `services/auth-service`) on `dev` and on
+omni#74691 at head `5024bae0bd8`. Every claim about existing code cites the
 function and file it comes from.
 
 Scope: one generic command that prints a short-lived, audience-bound bearer
-token for any resource that DCI's authorization server protects, so that
-coding clients (Claude Code, Codex, SDK scripts) can call a DCI-protected
-gateway or API without a second login, without a long-lived credential on
-disk, and without a product-specific fork of this CLI. The first consumer
-is the private `dci-flex` helper (doiteng/taskonomics-infrastructure#216),
+token for any resource that DCI's authorization server protects, so coding
+clients (Claude Code, Codex, SDK scripts) can call a DCI-protected gateway
+or API without a product-specific fork of this CLI. The first consumer is
+the private `dci-flex` helper (doiteng/taskonomics-infrastructure#216),
 which overlays its own PKCE login, token cache and service-account exchange
 onto a pinned fork of this CLI and ships as a separately signed and
 notarized binary. This spec moves the generic part of that work here and
 leaves the CLI with no Flex or MCP knowledge.
 
 ```
-dci auth token --resource <url> [--scope <s>]...
+dci auth token --resource <url> [--scope <s>]... [--login]
 ```
 
 ---
 
 ## 1. Summary
 
+### 1.1 Phases
+
+| | Phase 1 (ship first) | Phase 2 (long-term target) |
+|---|---|---|
+| Human path | Per-resource PKCE login, once per resource, `--login` (§4) | Exchange the `dci login` session (RFC 8693), no second login (§5) |
+| Service accounts | Exchange a console-iam service-account token (§6) | Same, plus personal DCI API keys as subjects |
+| Stored per resource | Rotating refresh token (30-day session) plus the access token | Only the access token; phase 2 deletes the phase 1 refresh tokens |
+| auth-service needs | omni#74691 deployed, plus P1 and P2 (§10.1) | A1 to A8 and the core-services decisions D1 to D5 (§10.2) |
+| Command surface | `dci auth token --resource R [--scope S] [--login]` | Unchanged; `--login` becomes unnecessary |
+
+### 1.2 Decisions
+
 | # | Decision | Choice | § |
 |---|---|---|---|
 | T1 | Command | `dci auth token --resource <url>` prints the token and nothing else on stdout; prompts and errors go to stderr; exit codes from the error contract | §3 |
-| T2 | Human path | Exchange the existing `dci login` session for an audience-bound token (RFC 8693), no second login. **Not possible today**: auth-service accepts no `cli` session token as an exchange subject. The command stays hidden until auth-service ships it | §4 |
-| T3 | Fallback | Per-resource PKCE login reusing `login_page.go`, only if auth-service declines T2. It is the one design that stores a per-resource refresh token | §4.4 |
-| T4 | Service accounts | `DCI_API_KEY` (as today) plus a new `DCI_API_KEY_FILE`; the key is the exchange subject, never sent to the resource | §5 |
-| T5 | Scopes | Discovered from the resource's OAuth protected-resource metadata (RFC 9728); `--scope` narrows; no product knowledge in the CLI | §6 |
-| T6 | Trust | The subject token only ever goes to the token endpoint of the issuer `dci login` already uses, and only for a resource whose metadata names that issuer | §6.2 |
-| T7 | Cache | One file per (resource, scopes, subject fingerprint) under the CLI cache dir, `flock`-serialized, atomic writes, holds only the ≤5-minute access token | §7 |
+| T2 | Phase 1 human path | Per-resource authorization-code login with PKCE on a random loopback port, built on `login_page.go`; helper calls refresh it and never open a browser | §4 |
+| T3 | Phase 2 human path | Exchange the existing `dci login` session for a resource token; removes the per-resource refresh token | §5 |
+| T4 | Service accounts | `DCI_API_KEY` (as today) plus a new `DCI_API_KEY_FILE`; the key is the exchange subject, never sent to the resource | §6 |
+| T5 | Scopes and endpoints | Scopes from the resource's protected-resource metadata (RFC 9728), endpoints from the issuer's metadata (RFC 8414); one generic client ID; no product knowledge in the CLI | §7 |
+| T6 | Trust | Credentials only ever go to the issuer `dci login` already uses, and only for a resource whose metadata names that issuer | §7.3 |
+| T7 | Cache | One file per resource and identity under the CLI cache dir, `flock`-serialized, atomic writes | §8 |
 | T8 | Renewal | Reuse a cached token only while ≥135 s remain (a 120 s client cache plus 15 s skew); fail rather than serve a token that cannot outlive the client's cache | §3.3 |
-| T9 | Logout | `dci logout` and `dci login` delete every resource token; nothing to revoke server-side in the exchange design | §8 |
-| T10 | AI federation | Keep the `provided` vend path separate; share subject lookup and lifetime arithmetic only | §9 |
-| T11 | Rollout | Hidden command, server-gated, until auth-service and the first gateway ship | §11 |
-| T12 | Migration | `dci-flex` and the fork's `dci gateway credential` stay in use until `dci auth token` ships; they are removed only after customers have moved | §12 |
+| T9 | Logout | `dci logout` revokes and deletes every per-resource session | §9 |
+| T10 | AI federation | Keep the `provided` vend path separate; share subject lookup and lifetime arithmetic only | §11 |
+| T11 | Rollout | Hidden command, server-gated, until the first gateway works with it on prod | §12 |
+| T12 | Migration | `dci-flex` and the fork's `dci gateway credential` stay in use until phase 1 ships and customers have moved; they are removed only then | §13 |
 
 ## 2. Current state (verified)
 
@@ -67,8 +81,8 @@ dci auth token --resource <url> [--scope <s>]...
   session.
 - **API keys.** `DCI_API_KEY` is injected into the same cache slot as a
   never-expiring Bearer (`applyAPIKeyAuth`, main.go). It is the only way the
-  CLI configures a non-interactive identity today; a console-iam
-  service-account token goes in the same variable.
+  CLI configures a non-interactive identity today; personal API keys and
+  console-iam service-account tokens both go in that variable.
 
 Two consequences:
 
@@ -76,74 +90,106 @@ Two consequences:
    console API. A resource server cannot verify it without the signing
    secret, and handing it to one would hand over the whole API. It must
    never be sent to a resource. (The `dci gateway credential` command in the
-   `doiteng/dci-cli` fork that #216 pins does exactly that; §12 plans its
+   `doiteng/dci-cli` fork that #216 pins does exactly that; §13 plans its
    retirement once customers have moved.)
 2. The fixed `localhost:8484` callback is shared by every `dci login`. A
-   credential helper that runs every two minutes cannot depend on it.
+   per-resource login cannot depend on it.
 
-### 2.2 What auth-service supports today
+### 2.2 What auth-service on `dev` supports
 
 - **Token exchange exists, in the other direction.** The only
-  `urn:ietf:params:oauth:grant-type:token-exchange` branch on `dev`
+  `urn:ietf:params:oauth:grant-type:token-exchange` branch
   (`authGenerateAccessToken.ts`) requires the MCP server's confidential
   client (`isTokenExchangeClientAuthenticated`), accepts only an
   audience-bound MCP access token carrying `mcp:tools` as the subject
   (`exchangeMcpAccessTokenForUpstreamToken`), and issues a legacy `cmp`
-  token. It narrows nothing; it widens an MCP token into a console token for
-  a trusted server.
-- **Audience-bound tokens exist.** MCP and the Flex branch mint ES256
-  `at+jwt` tokens with `iss` = the console issuer and `aud` = the resource
-  URL (`mintFlexAccess`), at most 300 s for Flex, verifiable from the
-  published JWKS, with a `jti` deny list for revocation
-  (`oauthJtiDenyList.ts`).
-- **The Flex branch adds two product-specific clients.** A public client
-  for humans (browser consent, IPv4 loopback redirect on any port with path
-  `/callback`, rotating `fxr_` refresh tokens bound to one resource), and a
-  service client that exchanges a console-iam service-account token for a
-  resource token. Neither accepts the `cli` session token.
-- **RFC 9728-shaped metadata exists, at a private path.** The Flex branch
-  serves `{resource, authorization_servers, scopes_supported,
-  bearer_methods_supported}` per gateway (`flexResourceMetadata`), but not
-  at the RFC 9728 well-known location.
+  token. It widens an MCP token into a console token for a trusted server.
+- **Issuer metadata exists.** `oauthAuthorizationServerMetadata` serves
+  RFC 8414 metadata at `/.well-known/oauth-authorization-server`
+  (authorization, token and revocation endpoints, `resource_indicators_supported`,
+  public clients with `token_endpoint_auth_methods_supported: ["none"]`),
+  routed to auth-service by the console load balancer and the Cloudflare
+  console hosting rules.
 
-**Verdict:** the `dci login` session cannot be an RFC 8693 subject today. The
-exchange is still the right design (§4.1), because auth-service issues and
-can verify that token, so accepting it is a new branch, not a new trust
-relationship. §10 lists what auth-service has to add.
+Nothing on `dev` accepts the `dci login` session as an exchange subject.
 
-### 2.3 Behaviour from #216 that must be kept
+### 2.3 What omni#74691 adds
+
+omni#74691 (`feat(auth): issue scoped Flex inference credentials`, head
+`5024bae0bd8`) moves resource-token issuance behind a registry in
+`services/auth-service/src/resourceServers/`:
+
+- **`ResourceServer` (types.ts)** declares how to parse and resolve a
+  resource, its scopes and the permission each requires, the access-token
+  lifetime, optional offline access (session lifetime and refresh-token
+  prefix), the claims to mint, consent labels, an optional metadata route,
+  and **one `humanClient` and one `workloadClient`**, each with its own
+  client ID. `RESOURCE_SERVERS` (registry.ts) lists them; Flex (flex.ts) is
+  the only entry and the only file that knows Flex.
+- **Human grants (humanSession.ts).** Authorization code with S256 PKCE,
+  redirect restricted by the client's rule (`isLoopbackCallback`:
+  `http://127.0.0.1:<port>/callback`), consent through the console consent
+  page, then rotating refresh tokens bound to one resource and one client,
+  with replay detection: presenting a superseded refresh token deletes the
+  whole session. The session has a fixed end (30 days for Flex). Revocation
+  of the refresh token through `/api/oauth/revoke` deletes the session.
+- **Workload exchange (accessToken.ts).** Token exchange whose subject is a
+  console-iam service-account token (`verifyServiceAccountToken`); the
+  account's customer must match the resource's, and it must hold the
+  scopes' permissions.
+- **Minting.** ES256 `at+jwt` with `iss` = the console issuer, `aud` = the
+  resource URL, `client_id` = the requesting client, at most the server's
+  `accessTokenSeconds` (300 for Flex) and never past the session or account
+  expiry.
+- **Metadata (resourceServerRoutes.ts).** `{resource,
+  authorization_servers, scopes_supported, bearer_methods_supported}`
+  served at each server's `metadata.path` under `/api/auth` (for Flex,
+  `/api/auth/flex/resources/:customerId/:gatewayId`), not at the RFC 9728
+  well-known location.
+
+**Verdict.** The protocol phase 1 needs is all there and generic. Two things
+are product-shaped: requests are routed to a resource server **by client
+ID** (`resourceClientRoute`, lookup.ts), so a generic CLI would have to
+carry each product's client IDs; and metadata lives at a per-product path.
+P1 and P2 (§10.1) fix exactly those two.
+
+### 2.4 Behaviour from #216 that must be kept
 
 From the overlay (`flex_credential.go`, `flex_service.go`, `flex_platform.go`)
 and its review thread:
 
 | Behaviour | Where it lands here |
 |---|---|
-| Random IPv4 loopback port (`127.0.0.1:0`, path `/callback`), exact `Host` check | §4.4, fallback only; the exchange needs no callback |
-| One-shot `state` match, S256 PKCE, `code`/`error` validation, `no-store` and `no-referrer` on the callback | §4.4 |
-| Refresh serialized per resource by a file lock; lock waits bounded to 5 s and never held across a browser wait | §7.2 |
-| Re-login revokes the previous refresh token first; a failed revoke keeps the file for a retry | §4.4, §8 |
-| `invalid_grant` deletes the rejected credential and asks for a login, no retry loop | §3.2, §7.3 |
-| Service-account token read from a file (16 KiB cap), cache keyed by resource and file and invalidated when the file's contents change; the cache never contains the key | §5 |
-| Read-only or ephemeral cache dir: exchange directly and still print a token | §7.4 |
+| Random IPv4 loopback port (`127.0.0.1:0`, path `/callback`), exact `Host` check | §4.2 |
+| One-shot `state` match, S256 PKCE, `code`/`error` validation, `no-store` and `no-referrer` on the callback | §4.2 |
+| Refresh serialized per resource by a file lock; lock waits bounded to 5 s and never held across a browser wait | §4.3, §8.2 |
+| Re-login revokes the previous refresh token first; a failed revoke keeps the file for a retry | §4.4 |
+| `invalid_grant` deletes the rejected credential and asks for a login, no retry loop | §4.3 |
+| Service-account token read from a file (16 KiB cap), cache keyed by resource and file and invalidated when the file's contents change; the cache never contains the key | §6 |
+| Read-only or ephemeral cache dir: service accounts exchange directly and still print a token | §8.4 |
 | Renew at 135 s remaining against a 120 s client cache; fail on a renewal error rather than serve a nearly expired token | §3.3 |
-| Strict response checks: `token_type` Bearer, `0 < expires_in ≤ 300`, granted scope, no whitespace in the token | §3.4 |
-| Resource tokens never shared across resources | §7.1 |
+| Strict response checks: `token_type` Bearer, bounded `expires_in`, granted scope, no whitespace in the token | §3.4 |
+| Resource tokens never shared across resources | §8.1 |
 
 ## 3. Command contract
 
 ### 3.1 Surface
 
 ```
-dci auth token --resource <url> [--scope <s>]... [--min-validity <duration>] [--output json]
+dci auth token --resource <url> [--scope <s>]... [--login] [--min-validity <duration>] [--output json]
 ```
 
 - `--resource` (required): the resource's canonical URL, used verbatim as
   the RFC 8707 `resource` parameter and as the cache key. Must be an
   absolute `https` URL with no userinfo, query or fragment, at most 2048
   bytes. No normalization: a trailing slash is a different resource, and
-  metadata must echo the exact string (§6.1).
+  metadata must echo the exact string (§7.1).
 - `--scope` (repeatable): request a subset of the resource's
   `scopes_supported`. Omitted: request the full advertised set.
+- `--login` (phase 1, human path): run the per-resource browser login from
+  a terminal, store the session, and print nothing on stdout. Without it,
+  the command never opens a browser. In phase 2 it is accepted and reports
+  that no separate login is needed.
 - `--min-validity` (default `135s`): the shortest remaining lifetime the
   command will print from cache. Clients with a different cache interval set
   it to their interval plus 15 s.
@@ -161,8 +207,11 @@ the lockdown allowlist next to `login` and `logout`.
 recognized in `main()` before `run()`. A credential helper runs every two
 minutes per client, so it must not load the OpenAPI spec, start the update
 check or name-cache refresh, print onboarding, or touch customer context. It
-reads `apis.json` for the issuer and `cache.json` for the session directly,
-the way `gateway_credential.go` in the fork does.
+reads `apis.json` for the issuer and its own cache files directly.
+
+**Which path.** With `DCI_API_KEY` or `DCI_API_KEY_FILE` set, the command
+uses the service-account exchange (§6) and refuses `--login`. Otherwise it
+uses the human path (§4 in phase 1, §5 in phase 2).
 
 ### 3.2 Output, prompts and exit codes
 
@@ -171,39 +220,36 @@ goes to stderr. Codes come from `error_contract.go`:
 
 | Exit | Constant | When | stderr |
 |---|---|---|---|
-| 0 | `exitSuccess` | token printed | nothing |
+| 0 | `exitSuccess` | token printed, or `--login` succeeded | nothing on success of a helper call |
 | 2 | `exitUsage` | bad flags or resource URL | usage line |
-| 10 | `exitAuthentication` | no session, session refresh rejected, subject rejected (`invalid_grant`) | `Run dci login, then retry.` (or the `DCI_API_KEY` variant) |
+| 10 | `exitAuthentication` | no session for this resource, refresh or subject rejected (`invalid_grant`) | `Run dci auth token --resource <url> --login, then retry.` (phase 2: `Run dci login`; service accounts: the `DCI_API_KEY` variant) |
 | 11 | `exitAuthorization` | issuer refused this resource or scope (`invalid_target`, `invalid_scope`, `access_denied`, `unauthorized_client`), or metadata names another issuer | which of the two, naming the resource |
-| 40 | `exitServer` | issuer 5xx or `temporarily_unavailable`, malformed response | one line, no response body |
+| 40 | `exitServer` | issuer 5xx or `temporarily_unavailable`, malformed response, lock timeout | one line, no response body |
 | 41 | `exitNetwork` | issuer or metadata unreachable | one line |
 | 50 | `exitRateLimited` | HTTP 429 or `too_many_requests` | one line |
 
-The command never opens a browser on its own. With no usable session it
-exits 10; the user runs `dci login` once. (In the fallback of §4.4 the
-per-resource login is an explicit `--login` run from a terminal, never a
-side effect of a helper call.) Error text never includes a token, code,
-verifier or the subject.
+Error text never includes a token, code, verifier or subject.
 
 ### 3.3 Renewal margin
 
-Resource tokens live at most 300 s. Both target clients cache the helper's
-output: Claude Code for `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`, Codex for
-`auth.refresh_interval_ms`, both set to `120000`. The command prints a
-cached token only while at least `--min-validity` (135 s) remains, so the
-client's copy never outlives the token. Otherwise it exchanges.
+Resource tokens live at most 300 s for the first resource server. Both
+target clients cache the helper's output: Claude Code for
+`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`, Codex for `auth.refresh_interval_ms`,
+both set to `120000`. The command prints a cached token only while at least
+`--min-validity` (135 s) remains, so the client's copy never outlives the
+token. Otherwise it renews: refresh in phase 1, exchange in phase 2 and for
+service accounts.
 
-A failed exchange is a failure even if the old token has a few seconds
-left. This keeps #216's decision: a nearly expired token handed to a client
-that caches it for two minutes turns a transient issuer outage into two
-minutes of 401s after the issuer recovers. Claude Code also re-runs the
-helper on a 401, so failing fast is the cheaper error. (This is the opposite
-of the in-process `provided` source, which can serve a stale token until
-hard expiry because nothing caches it; §9.)
+A failed renewal is a failure even if the old token has a few seconds left.
+This keeps #216's decision: a nearly expired token handed to a client that
+caches it for two minutes turns a transient issuer outage into two minutes
+of 401s after the issuer recovers. Claude Code also re-runs the helper on a
+401, so failing fast is the cheaper error. (This is the opposite of the
+in-process `provided` source, which can serve a stale token until hard
+expiry because nothing caches it; §11.)
 
-A freshly issued token shorter than `--min-validity` (possible when a
-service-account key is about to expire and the issuer caps the lifetime to
-it) is printed but not cached.
+A freshly issued token shorter than `--min-validity` (the issuer caps the
+lifetime at the session or account expiry) is printed but not cached.
 
 ### 3.4 Response checks
 
@@ -211,10 +257,10 @@ From the overlay's `flexExchange`, generalized: HTTP 200, `token_type`
 Bearer (case-insensitive), `issued_token_type` access token when present,
 `0 < expires_in ≤ 3600` (the CLI does not hard-code a product's 300 s cap),
 `access_token` non-empty without whitespace, at most 16 KiB, and a `scope`
-that, when present, is a subset of the requested scopes. A response with a
-`refresh_token` in the exchange design is accepted but the refresh token is
-discarded, never stored. Bodies are read through a 64 KiB limit. Redirects
-are not followed on any request.
+that, when present, is a subset of the requested scopes. A human-path
+response must carry a new `refresh_token` in phase 1 (the issuer rotates on
+every grant); any other response's `refresh_token` is discarded. Bodies are
+read through a 64 KiB limit. Redirects are not followed on any request.
 
 ### 3.5 Client configuration
 
@@ -238,16 +284,76 @@ refresh_interval_ms = 120000
 
 Absolute paths, because desktop-launched clients often lack the shell's
 `PATH`. The resource URL is an example; each resource publishes its own.
-Any MCP client with a bearer-token helper hook uses the same command.
+Any MCP client with a bearer-token helper hook uses the same command. In
+phase 1 a human runs `dci auth token --resource <url> --login` once per
+resource from a terminal before starting the client.
 
-## 4. Human path
+## 4. Phase 1 human path: per-resource PKCE login
 
-### 4.1 Primary: exchange the `dci login` session (RFC 8693)
+### 4.1 Why phase 1 is a second login
+
+It is the flow omni#74691 already implements and the one #216 already
+uses, so the CLI can ship it without any auth-service design decision. The cost is a browser login per resource and a stored refresh
+token per resource, both of which phase 2 removes (§5).
+
+### 4.2 Login (`--login`)
+
+Built on `login_page.go`, not beside it:
+
+- `authorizationCodeTokenSource` gains a loopback mode: listen on
+  `127.0.0.1:0` (IPv4 only), redirect `http://127.0.0.1:<port>/callback`,
+  reject any other `Host` or path, require exactly one `state` equal to the
+  generated one and exactly one `code`, treat an `error` parameter as a
+  denial, answer a second callback with 409, and send
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The branded
+  success and error pages and the manual paste path carry over. `dci login`
+  keeps `localhost:8484` unchanged.
+- The authorization request goes to the issuer's `authorization_endpoint`
+  (§7.2) with `response_type=code`, the generic CLI client ID (P1),
+  `resource`, `scope` = the discovered scopes plus `offline_access`, a
+  43-character `state`, and an S256 `code_challenge`. The user sees the
+  console consent page, which names the resource and its scopes.
+- The code is redeemed at the `token_endpoint` with `code_verifier` and the
+  same `redirect_uri`. The response's refresh and access tokens go into the
+  resource's cache entry (§8).
+- If an entry already holds a refresh token, the command revokes it at the
+  `revocation_endpoint` before the new login replaces it; a failed revoke
+  keeps the entry and fails the login, so the old session is never orphaned.
+- The browser wait is bounded (four minutes, as in #216), and the entry lock
+  is not held during it (§8.2).
+
+### 4.3 Helper calls
+
+1. Lock the entry. Re-read it (another helper may have renewed it).
+2. Access token with ≥ `--min-validity` left: print it.
+3. Otherwise refresh with the stored refresh token and `resource`. The
+   issuer rotates the refresh token on every refresh and **deletes the
+   session if a superseded one is ever presented**, so refreshes must be
+   serialized per entry, and the new refresh token is written atomically
+   before the access token is printed. If that write fails after a
+   successful refresh, the command exits 40 and tells the user to log in
+   again, because the only valid refresh token was not saved.
+4. `invalid_grant` (session ended, revoked, replayed, or past its fixed
+   30-day end): delete the entry, exit 10 with the `--login` instruction, and
+   do not retry.
+5. No entry: exit 10 with the same instruction. Never open a browser.
+
+### 4.4 State
+
+A phase 1 human entry holds the per-resource refresh token: a renewable
+credential for that one resource and scope set, mode 0600, until the
+issuer's fixed session end. This is the one long-lived credential phase 1
+adds beyond what `dci login` stores. It is scoped to one audience, rotates
+on use, and is revocable server-side; phase 2 deletes it (§5.3).
+
+## 5. Phase 2 human path: exchange the `dci login` session (RFC 8693)
+
+### 5.1 Request
 
 ```
-POST https://console.doit.com/api/auth/token
+POST <token_endpoint>
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange
-client_id=cli
+client_id=<generic CLI client>
 subject_token=<dci:default.token>
 subject_token_type=urn:ietf:params:oauth:token-type:access_token
 requested_token_type=urn:ietf:params:oauth:token-type:access_token
@@ -256,84 +362,53 @@ scope=<discovered or --scope>
 ```
 
 The response is a token for that one resource and scope set, nothing to
-store but itself. No browser, no second consent, no new long-lived state:
-the `dci login` refresh token stays the only renewal handle, and it already
-exists.
+store but itself. No browser, no second consent, and no new long-lived
+state: the `dci login` refresh token stays the only renewal handle.
 
-Why exchange is primary:
+Why it is the target:
 
-1. **One login.** Users already have `dci login`. A second per-resource
-   login asks them to authenticate the same identity again to the same
-   issuer.
-2. **Nothing long-lived added.** The per-resource refresh token of the PKCE
-   design (§4.4) is a long-lived credential per resource on disk; the
-   exchange design stores only five-minute tokens.
-3. **No fixed or random callback port in the hot path.** Exchanges are
-   plain POSTs that work over SSH, in containers and in CI.
+1. **One login.** A second per-resource login asks users to authenticate the
+   same identity again to the same issuer.
+2. **Nothing long-lived added.** Phase 1's per-resource refresh tokens go
+   away.
+3. **No callback in the hot path.** Exchanges are plain POSTs that work over
+   SSH, in containers and in CI.
 4. **One code path for humans and service accounts.** Only the subject
-   differs (§5).
-5. **It is how auth-service already thinks.** The exchange grant, resource
-   parameter and audience-bound minting exist (§2.2); this is one more
-   accepted subject and client, not a new subsystem.
+   differs (§6).
 
-The trade: the exchange skips the browser consent screen. That is acceptable
-only for first-party resources registered with auth-service as
-auto-approved, which is how the Flex branch already registers its human
-client. A resource that needs explicit per-user consent is refused by the
-issuer (`invalid_target`) and is out of scope (§13).
+The trade: the exchange skips the consent screen. That is acceptable only
+for first-party resources the registry marks as exchangeable (D2).
 
-### 4.2 Subject acquisition
+### 5.2 Subject acquisition
 
 1. Read `dci:default.token`, `.type`, `.expires`, `.refresh` from
    `cache.json` (path from `restishCacheDir()`; profile `default`).
 2. If the session token has more than 60 s left, use it.
-3. Otherwise refresh it with the stored refresh token against the same
-   token URL, under the session lock (§7.2), then re-read: another helper
-   may have refreshed it while this one waited. Write back with the same
-   atomic temp-file-and-rename the overlay uses. `invalid_grant` exits 10
-   and leaves `cache.json` as it is, because `dci login` owns it.
-4. No session: exit 10.
+3. Otherwise refresh it with the stored refresh token against the profile's
+   token URL, under the session lock (§8.2), then re-read: another helper
+   may have refreshed it while this one waited. Write back atomically.
+   `invalid_grant` exits 10 and leaves `cache.json` as it is, because
+   `dci login` owns it.
+4. No session: exit 10 (`Run dci login`).
 
-Doers need no customer context here. The resource URL carries any tenancy,
-and the console API's customer-context middleware does not sit in front of
-the token endpoint (unlike the AI vend endpoint, §9).
+Doers need no customer context here: the resource URL carries any tenancy,
+and the token endpoint does not sit behind the console API's
+customer-context middleware (unlike the AI vend endpoint, §11).
 
-### 4.3 Session changes
+### 5.3 Moving from phase 1
 
-`dci login` and `dci logout` delete the resource-token cache directory
-(§8). The cache key also carries a fingerprint of the subject (§7.1), so a
-token minted for one identity is never printed for another, even if a stale
-file survives.
+The command surface does not change; client configurations keep working.
+When a phase 2 exchange for a resource succeeds and the entry still holds a
+phase 1 refresh token, the command revokes that refresh token best-effort
+and rewrites the entry without it. A resource or issuer that refuses the
+exchange (`unsupported_grant_type`, `invalid_request` on the subject, or a
+resource not marked exchangeable) keeps the phase 1 behaviour for that
+resource, so phase 2 can roll out resource by resource. `dci login` and
+`dci logout` then also clear phase 2 entries, and the entry key carries a
+fingerprint of the subject (§8.1) so a token minted for one identity is
+never printed for another.
 
-### 4.4 Fallback: per-resource PKCE (only if auth-service declines §4.1)
-
-If auth-service will not accept the `cli` session as a subject, humans get a
-per-resource authorization-code login instead, generalized from #216 and
-built on `login_page.go`, not beside it:
-
-- `dci auth token --resource <url> --login` runs the flow from a terminal;
-  helper calls never start it.
-- `authorizationCodeTokenSource` gains a loopback mode: listen on
-  `127.0.0.1:0`, redirect `http://127.0.0.1:<port>/callback`, reject any
-  other `Host` or path, require exactly one `state` equal to the generated
-  one and exactly one `code`, answer a second callback with 409, send
-  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The branded
-  pages and the manual paste path carry over. `dci login` keeps
-  `localhost:8484`.
-- The authorize request carries `resource` and the discovered scopes plus
-  `offline_access`, under a client ID auth-service registers for this
-  purpose (generic, not product-named).
-- The cache entry stores the resource's refresh token. This is the one
-  long-lived file the fallback adds, mode 0600, one per resource. Refresh
-  rotates it under the entry lock; `invalid_grant` deletes the entry and
-  exits 10. Re-login revokes the previous refresh token before replacing it;
-  a failed revoke keeps the file and fails the login. Logout revokes, then
-  deletes; a failed revoke keeps the file so the user can retry.
-- The lock is held only around cache reads and writes, never across the
-  browser wait, so a concurrent helper call for the same resource still
-  serves a valid cached token.
-
-## 5. Service accounts
+## 6. Service accounts (both phases)
 
 The CLI keeps configuring non-interactive identities the way it does now,
 and adds a file form for rotation without restarting the client:
@@ -344,57 +419,70 @@ and adds a file form for rotation without restarting the client:
   `applyAPIKeyAuth`), not only by `auth token`. This replaces #216's
   `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
 
-With either set, `dci auth token` uses the key as `subject_token` in the
-same exchange as §4.1, with the same `client_id`. auth-service tells a
-session token from a service-account token by verifying it, not from a
-client hint; it already does this for service-account tokens through
-console-iam (`verifyServiceAccountToken`). There is no separate service
-client in the CLI.
+With either set, `dci auth token` sends the key as `subject_token` in a
+token exchange to the issuer's `token_endpoint`, with the generic CLI
+client ID (P1), `resource` and `scope`. In phase 1 the issuer accepts only
+console-iam service-account tokens (`verifyServiceAccountToken` in
+omni#74691) whose customer matches the resource and which hold the scopes'
+permissions; a personal API key gets `invalid_grant`, which the command
+reports as "this resource needs a service-account token" (exit 10).
+Phase 2 may also accept personal API keys (D4).
 
 The key never leaves the CLI except to the issuer's token endpoint, and the
-cache stores only its SHA-256 fingerprint (§7.1). Rotating the file changes
+cache stores only its SHA-256 fingerprint (§8.1). Rotating the file changes
 the fingerprint, so the next call exchanges again. With no writable cache
-the command exchanges on every call and still exits 0 (§7.4).
+the command exchanges on every call and still exits 0 (§8.4).
 
-## 6. Scope and issuer discovery (RFC 9728)
+## 7. Discovery and trust
 
-### 6.1 Metadata
+### 7.1 Resource metadata (RFC 9728)
 
 For `--resource https://host/path`, the CLI fetches
 `https://host/.well-known/oauth-protected-resource/path` (RFC 9728 §3.1,
 path inserted after the well-known segment), with no credentials, a 5 s
 timeout, no redirects and a 64 KiB limit. It requires:
 
-- `resource` equal to `--resource` byte for byte (RFC 9728 §3.3; a mismatch
-  is an error, not a hint to retry elsewhere);
-- `authorization_servers` containing the DCI issuer (§6.2);
+- `resource` equal to `--resource` byte for byte (RFC 9728 §3.3);
+- `authorization_servers` containing the DCI issuer (§7.3);
 - `scopes_supported` non-empty; `--scope` values must be members of it.
 
 The document is cached in the entry for its `Cache-Control: max-age`,
-capped at one hour (default one hour). A 404 means the resource is not
-DCI-protected, or this issuer has not shipped yet: exit 11 with that
-sentence, which is also the rollout gate's error (§11).
+capped at one hour. A 404 means the resource is not DCI-protected, or P2 has
+not shipped: exit 11 with that sentence, which is also the rollout gate's
+error (§12). Serving this document at the well-known path is P2.
 
-The CLI reads nothing else from the document. Product names, scope
-meanings and gateway shapes stay on the server, so a new resource needs a
-metadata document and an auth-service registration, not a CLI release.
+The CLI reads nothing else from it. Product names, scope meanings and
+gateway shapes stay on the server, so a new resource needs a registry entry
+in auth-service, not a CLI release.
 
-### 6.2 Trust rule
+### 7.2 Issuer metadata (RFC 8414)
 
-The subject token is the user's whole console session. It is sent only to
-the token URL already in the `dci login` profile (`apis.json`), and only
-when the resource's metadata lists that issuer, compared as the origin of
-the token URL (`https://console.doit.com`). A resource that names any other
-authorization server is refused with exit 11, and its metadata is never
-used to pick a token endpoint. A hostile or misconfigured resource can at
-worst make the command fail; it cannot redirect the session anywhere.
+The CLI fetches `<issuer>/.well-known/oauth-authorization-server`, which
+auth-service already serves (§2.2), requires `issuer` to equal the trusted
+issuer, and takes `authorization_endpoint`, `token_endpoint` and
+`revocation_endpoint` from it, each required to be on the issuer's origin.
+Cached for its `max-age`, capped at one hour.
+
+### 7.3 Trust rule
+
+The trusted issuer is the origin of the token URL in the `dci login`
+profile (`apis.json`), today `https://console.doit.com`. The CLI sends
+service-account keys, refresh tokens, and in phase 2 the session token,
+only to that issuer's endpoints, and only for a resource whose metadata
+lists that issuer. A resource that names any other authorization server is
+refused with exit 11, and its metadata is never used to pick an endpoint. A
+hostile or misconfigured resource can at worst make the command fail; it
+cannot redirect a credential anywhere.
+
+The generic client ID is the only OAuth constant the CLI adds. It is one
+value for every resource, not a per-product list.
 
 Under `DCI_API_BASE_URL` the profile's token URL is unchanged today, so
-dev resources need a dev issuer configuration; §14 Q7.
+dev resources need a dev issuer configuration (§15 Q6).
 
-## 7. Cache
+## 8. Cache
 
-### 7.1 Layout
+### 8.1 Layout
 
 ```
 <restishCacheDir()>/resource-tokens/
@@ -402,64 +490,157 @@ dev resources need a dev issuer configuration; §14 Q7.
   <hex sha256(key)>.lock   0600
 ```
 
-directory 0700, where `key` = issuer origin, `resource`, the sorted scope
-set, and the subject fingerprint (SHA-256 of the subject token or API key),
-NUL-separated. The file holds `{access_token, expires_at, scope,
-metadata, metadata_expires_at}` and, in the fallback only, `refresh_token`.
-It never holds the subject, the session refresh token or an API key.
+directory 0700. `key` is the NUL-separated issuer origin, `resource`, sorted
+scope set, and path: for service accounts and phase 2, the subject
+fingerprint (SHA-256 of the key or session token); for phase 1 humans, the
+literal `human`, since the session itself is the identity. The file holds
+`{access_token, expires_at, scope, resource_metadata,
+resource_metadata_expires_at}` and, for phase 1 humans only,
+`refresh_token`. It never holds a service-account key, the `dci login`
+session token or its refresh token.
 
 Different resources, scope sets or identities never share a file, which
-covers #216's "shared credential across resources" test and adds identity
-isolation that overlay did not need.
+covers #216's "shared credential across resources" test.
 
-### 7.2 Locking
+### 8.2 Locking
 
 - Each entry is serialized by `flock` on its `.lock` file
   (`github.com/gofrs/flock`, as in #216; a new direct dependency).
-- Session refresh (§4.2) is serialized by a lock next to `cache.json`. Data
-  commands that refresh through restish do not take it; they did not before
-  either, and the legacy refresh token does not rotate, so a concurrent
-  restish refresh can lose a write but not invalidate the session.
+- Phase 2 session refresh (§5.2) is serialized by a lock next to
+  `cache.json`. Data commands that refresh through restish do not take it;
+  they did not before either, and the legacy session refresh token does not
+  rotate, so a concurrent restish refresh can lose a write but not end the
+  session.
 - Waits are bounded to 5 s with 100 ms polling; on timeout, exit 40 with
   "another dci credential operation is running; retry shortly". After
-  acquiring the lock the command re-reads the entry before exchanging, so N
-  concurrent helpers produce one exchange.
-- No lock is held across network calls longer than one exchange, and never
-  across a browser wait.
+  acquiring the lock the command re-reads the entry before renewing, so N
+  concurrent helpers produce one refresh or exchange. In phase 1 this is a
+  correctness requirement, not an optimization (§4.3).
+- No lock is held across a browser wait. `--login` takes the lock only to
+  revoke the old entry and to write the new one.
 
-### 7.3 Writes and damage
+### 8.3 Writes and damage
 
 Writes go to a temp file in the same directory, then `rename`. A file that
-does not parse is treated as a miss and overwritten: in the exchange design
-it only ever held a disposable token. (In the fallback, a damaged file
-holding a refresh token is reported with its path and the recovery command,
-as #216 does after review.)
+does not parse is treated as a miss and overwritten when it can only have
+held a disposable token (service accounts, phase 2). A damaged phase 1
+human entry is reported with its path and the recovery command
+(`--login`), as #216 does after review.
 
-### 7.4 Read-only and ephemeral environments
+### 8.4 Read-only and ephemeral environments
 
-If the cache directory cannot be created, locked or written (`EACCES`,
-`EROFS`, no home directory), the command exchanges, prints the token and
-exits 0 without caching, as #216's service path does. Every call then costs
-one exchange; the issuer's per-subject rate limit (§10 A7) must allow a call
-per client cache interval.
+Service accounts: if the cache directory cannot be created, locked or
+written (`EACCES`, `EROFS`, no home directory), the command exchanges,
+prints the token and exits 0 without caching, as #216's service path does.
+Every call then costs one exchange, which the issuer's per-account rate
+limit has to allow. Phase 1 humans need a writable cache, because the
+rotating refresh token must be saved; without one `--login` fails before it
+opens the browser.
 
-## 8. Logout and revocation
+## 9. Logout and revocation
 
-- `dci logout` deletes `resource-tokens/` along with the session keys.
-  `dci login` deletes it before storing a new session. Outstanding exchanged
-  tokens expire on their own within five minutes; they have no refresh
-  handle to revoke.
-- If auth-service accepts access-token revocation for these tokens (RFC
-  7009, the `jti` deny list MCP already uses), `dci logout` revokes cached
-  unexpired tokens best-effort and never fails on it.
-- Revoking the user, the service account or the entitlement on the server
-  stops new exchanges at once.
-- Fallback only: logout revokes each stored per-resource refresh token
-  first and keeps any entry whose revoke failed (§4.4).
+- `dci logout` revokes every phase 1 refresh token in `resource-tokens/` at
+  the issuer's `revocation_endpoint`, then deletes the directory along with
+  the session keys. An entry whose revoke fails is kept so a retry can
+  revoke it, and the command says so; everything else is deleted.
+- `dci auth token --resource R --login` revokes the previous session for
+  that resource first (§4.2).
+- Outstanding access tokens expire on their own within five minutes. If
+  auth-service accepts RFC 7009 revocation of access tokens by `jti` (A6),
+  `dci logout` also revokes cached unexpired ones best-effort.
+- Revoking the user, the service account, the permission or the resource on
+  the server stops renewals at once.
+- Phase 2: `dci login` and `dci logout` also delete exchanged-token entries.
 - `dci logout` with `DCI_API_KEY` set still refuses, as today; with only
-  `DCI_API_KEY_FILE` set it likewise does nothing to the key.
+  `DCI_API_KEY_FILE` set it likewise leaves the key alone.
 
-## 9. Relation to AI federation's `provided` path
+## 10. What auth-service and resources have to support
+
+### 10.1 Phase 1: beyond omni#74691
+
+Phase 1 is gated on omni#74691 being deployed, plus these two, each sized
+for one small auth-service PR. Neither needs a core-services design
+decision.
+
+- **P1. A generic CLI client, routed by resource.** Register one first-party
+  public client ID for this CLI (proposed `dci-cli`; reusing `cli`, the
+  legacy `/sign-in/oauth` client, is possible but mixes the two flows) that
+  is accepted for **every** registered resource server, for both the human
+  grants and the workload exchange:
+  - `resourceClientRoute` (lookup.ts) falls back, for the generic ID, to the
+    one server whose `parseResource` accepts the request's `resource`, and
+    picks the human or workload route by `grant_type`. Every caller of the
+    lookup needs the resource for this: the token endpoint
+    (`authGenerateAccessToken.ts`) and authorize (`oauthAuthorize.ts`) have
+    it in the request, and the consent controllers (`oauthPending.ts`,
+    `oauthDecision.ts`, which call `humanClientRoute` with the cookie's
+    client ID) have it in the authorization-request cookie.
+  - Revocation for the generic ID finds the server from the stored session's
+    `resource` instead of from the client ID.
+  - Its redirect rule is `isLoopbackCallback`; its consent name is the CLI's
+    product name; it gets an `auto_approved` entry in the client ACL that
+    `isUsableForAuthorize` checks.
+  - A registry test that no two servers' `parseResource` accept the same
+    URL, so routing by resource is unambiguous.
+  - `taskonomics-flex-cli` and `taskonomics-flex-service` keep working
+    unchanged for `dci-flex` until it is retired (§13).
+- **P2. RFC 9728 metadata at the well-known path.** Serve the existing
+  `resourceMetadata` body at
+  `/.well-known/oauth-protected-resource/<resource path>` for every server
+  with `metadata`, generated from `parseResource` (for Flex,
+  `/.well-known/oauth-protected-resource/flex/gateways/:customerId/:gatewayId`),
+  keeping the current `/api/auth/flex/resources/...` route. Add the
+  `/.well-known/oauth-protected-resource/*` prefix next to
+  `/.well-known/oauth-authorization-server` in the console load balancer
+  path rules (`infra/envs/{dev,prod,personal}`) and the Cloudflare console
+  hosting rules (`infra/services/cloudflare/console-hosting`).
+
+Resources (gateways), phase 1: accept access tokens whose `client_id` claim
+is the generic ID, if the verifier checks that claim at all; verify `iss`,
+`aud` = own canonical URL, `scope`, signature against the issuer's JWKS,
+and expiry; optionally answer 401 with `WWW-Authenticate: Bearer
+resource_metadata=…` (RFC 9728 §5).
+
+### 10.2 Phase 2: exchanging the `dci login` session
+
+Phase 2 needs these. Items marked **decision** are for core-services to
+decide before anyone builds them; the rest follow from the decisions.
+
+- **A1.** Accept `grant_type=token-exchange` from the generic public client
+  (P1) without client authentication, with `subject_token_type` access
+  token, `resource` and `scope`. Issue the same audience-bound token the
+  registry already mints, and no refresh token. Return
+  `issued_token_type`, `token_type`, `expires_in`, `scope`
+  (RFC 8693 §2.2.1) with `Cache-Control: no-store`.
+- **A2 (decision D1).** Accept the legacy `cmp` session token issued to
+  `cli` as a subject. It is HS256 with a shared secret, has no client
+  binding, no `jti` and no server-side revocation, and lives an hour, so
+  any holder of a console session could mint resource tokens for every
+  exchangeable resource the user may use. Options: (a) accept it as is,
+  verified with the key that signs it, plus user checks (not disabled, not
+  a secondary account, no impersonation or presentation mode); (b) first
+  move `dci login` to an asymmetric, revocable session token with a client
+  claim, and accept only that; (c) accept it only when it carries a new
+  claim marking it as issued to `cli`. This is the decision phase 2 hinges
+  on.
+- **A3 (decision D2).** Which resources may be reached by exchange without
+  the consent screen: a per-server registry flag, defaulting to off.
+- **A4 (decision D3).** Token exchange from a public client without client
+  authentication. RFC 8693 allows it; today auth-service only allows
+  exchange from authenticated or resource-specific clients.
+- **A5 (decision D4).** Whether personal DCI API keys, not only console-iam
+  service-account tokens, are accepted as subjects.
+- **A6.** Optional: RFC 7009 revocation of exchanged access tokens by `jti`.
+- **A7 (decision D5).** Refuse audience-bound tokens as subjects from the
+  CLI client, so resource tokens cannot be chained into other resources.
+- **A8.** Errors per RFC 6749 §5.2 and RFC 8693 §2.2.2, rate limits keyed by
+  (subject, resource) that allow one exchange per client per two minutes,
+  and an audit event per exchange naming subject, resource and scope, as the
+  registry's workload exchange already emits.
+
+Phase 2 removes the per-resource refresh token phase 1 stores (§5.3).
+
+## 11. Relation to AI federation's `provided` path
 
 **Keep separate; share two helpers.** AI-FEDERATION-SPEC §4.5 vends an
 Anthropic-minted `sk-ant-oat01-…` token from `POST /auth/ai/token` to the
@@ -488,103 +669,69 @@ If Anthropic access later moves behind a DCI gateway, `dci ai` would become
 an ordinary resource-token consumer and `provided` could retire; that is a
 separate decision for AI-FEDERATION-SPEC.
 
-## 10. What auth-service and resources have to support
+## 12. Rollout
 
-auth-service, for the exchange design:
+The CLI is public, so nothing user-visible ships before the server side
+works.
 
-- **A1.** Accept `grant_type=token-exchange` from the public client `cli`
-  without client authentication, with `subject_token_type` access token,
-  RFC 8707 `resource`, and `scope`. Issue an audience-bound access token
-  (`aud` = resource, `iss` = console issuer, `scope` = granted set,
-  lifetime per resource, at most one hour) and no refresh token. Return
-  `issued_token_type`, `token_type`, `expires_in`, `scope`
-  (RFC 8693 §2.2.1) with `Cache-Control: no-store`.
-- **A2.** Accept as subjects: the legacy `cmp` session token issued to
-  `cli` (verified with the key that signs it, expiry, user not disabled, not
-  a secondary account, impersonation and presentation mode refused), DCI API
-  keys, and console-iam service-account tokens. Refuse audience-bound tokens
-  as subjects from `cli`, so resource tokens cannot be chained.
-- **A3.** Per-resource entitlement and registration, generalizing the Flex
-  branch's checks (user permission on the resource's customer, Doer grants,
-  active registration) behind a resource registry, so a new resource is
-  data, not a code branch.
-- **A4.** Errors per RFC 6749 §5.2 and RFC 8693 §2.2.2: `invalid_grant` for
-  a bad subject, `invalid_target` for an unknown or unentitled resource,
-  `invalid_scope`, `unauthorized_client`, 429 `too_many_requests`, 503
-  `temporarily_unavailable`. The CLI maps them per §3.2.
-- **A5.** Serve RFC 9728 metadata at the well-known path for every
-  registered resource, with `authorization_servers` = the console issuer.
-  The Flex branch's `flexResourceMetadata` already returns the right body.
-- **A6.** Optional: RFC 7009 revocation of exchanged access tokens by `jti`.
-- **A7.** Rate limits keyed by (subject, resource) that allow one exchange
-  per client per two minutes plus bursts from parallel clients.
-- **A8.** Audit events for each exchange naming the subject, resource and
-  scope, as the Flex branch's `oauth-token.exchanged` does.
+Phase 1:
 
-For the fallback design instead: a generic public client with loopback
-redirects on any port, resource-bound authorization codes and rotating
-per-resource refresh tokens. The Flex branch implements this for one
-product; generalizing its client ID and resource parser is the work.
-
-Resources (gateways): verify `iss`, `aud` = own canonical URL, `scope`,
-signature against the issuer's JWKS, and expiry; serve or point to the
-metadata document (RFC 9728 §5, `WWW-Authenticate: Bearer
-resource_metadata=…` on 401).
-
-## 11. Rollout
-
-The CLI is public, so nothing user-visible ships before the server side:
-
-1. **R1, CLI behind a hidden command.** `dci auth token` is `Hidden: true`,
-   left out of `dci commands --json`, the Help Center reference, curated
-   command docs, completion and the README. No env flag: the server is the
-   gate. Until A1 and A5 ship, every call ends in metadata 404 or
-   `unsupported_grant_type`/`invalid_client`, which the command reports as
-   "this resource is not available for DCI tokens yet" with exit 11. The
-   `dci auth` group and `DCI_API_KEY_FILE` can ship visibly, since they work
-   on their own; the CHANGELOG mentions `DCI_API_KEY_FILE` only.
-2. **R2, auth-service on dev.** A1 to A5 for one resource; pilot users
-   configure the hidden command against dev (Q7).
-3. **R3, first gateway on prod.** `dci-flex` users start moving to
-   `dci auth token` (§12); both work side by side.
+1. **R1, CLI behind a hidden command.** Once the CLI owners approve this
+   spec, `dci auth token` ships `Hidden: true`, left out of
+   `dci commands --json`, the Help Center reference, curated command docs,
+   completion and the README. No env flag: the server is the gate. Until P1
+   and P2 are deployed, every call ends in a metadata 404 or
+   `unauthorized_client`, reported as "this resource is not available for
+   DCI tokens yet" (exit 11). The `dci auth` group and `DCI_API_KEY_FILE`
+   can ship visibly, since they work on their own; the CHANGELOG mentions
+   `DCI_API_KEY_FILE` only.
+2. **R2, dev.** omni#74691, P1 and P2 on dev; pilot users configure the
+   hidden command against a dev gateway (§15 Q6).
+3. **R3, prod.** The same on prod. `dci-flex` users start moving to
+   `dci auth token`; both work side by side (§13).
 4. **R4, GA.** Unhide, add a README section and
    `command-docs/auth-token.yaml`, a minor version bump as a new command
    group (AGENTS.md versioning).
 
+Phase 2, after core-services decides D1 to D5 and A1 to A8 ship: a CLI
+release tries the exchange first and falls back to the phase 1 flow per
+resource (§5.3). No client configuration changes.
+
 Tests (with R1): port #216's suite to a fake issuer and fake metadata
-server: exchange happy path, renewal at the margin, `invalid_grant` exit 10
-without retry, wrong-issuer metadata refused before any subject is sent,
-resource and identity isolation, key-file rotation, read-only cache,
-concurrent helpers producing one exchange, `dci logout` clearing the
-directory, stdout containing exactly one token line. One e2e run of the
-real binary under a helper-like caller with no TTY.
+server: login with state and PKCE checks on a random port, refresh rotation
+written before printing, a concurrent-helper test proving one refresh,
+re-login revoking first, `invalid_grant` exit 10 without retry, wrong-issuer
+metadata refused before any credential is sent, resource and identity
+isolation, key-file rotation, read-only cache for service accounts,
+`dci logout` revoking and clearing, stdout containing exactly one token
+line. One e2e run of the real binary under a helper-like caller with no
+TTY.
 
-## 12. Migration from `dci-flex`
+## 13. Migration from `dci-flex`
 
-### 12.1 Until `dci auth token` ships, nothing changes
+### 13.1 Until phase 1 ships, nothing changes
 
-This spec is a long-term target. CLI owner approval and the auth-service
-work (§10) are expected to take a while. Until `dci auth token` is
-available on prod and customers have moved to it, the private `dci-flex`
-helper from doiteng/taskonomics-infrastructure#216, its release pipeline,
-and the `doiteng/dci-cli` fork's `dci gateway credential` stay in use and
-supported. Nothing below is removed as part of this spec or the change that
-implements it.
+CLI owner approval and the auth-service work are expected to take a while.
+Until `dci auth token` is available on prod and customers have moved to
+it, the private `dci-flex` helper from doiteng/taskonomics-infrastructure#216,
+its release pipeline, its client IDs, and the `doiteng/dci-cli` fork's
+`dci gateway credential` stay in use and supported. Nothing below is
+removed as part of this spec or the change that implements it.
 
-### 12.2 Command mapping
+### 13.2 Command mapping
 
 | `dci-flex` (#216) | `dci` |
 |---|---|
-| `dci-flex login --resource R` | `dci login` once (exchange design); `dci auth token --resource R --login` (fallback) |
+| `dci-flex login --resource R` | `dci auth token --resource R --login` (phase 1); not needed in phase 2 |
 | `dci-flex credential --resource R` | `dci auth token --resource R` |
 | `dci-flex logout --resource R` | `dci logout` |
 | `DCI_FLEX_RESOURCE` | `--resource` in the client config (no env equivalent) |
 | `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE` | `DCI_API_KEY_FILE` |
-| client IDs `taskonomics-flex-cli`, `taskonomics-flex-service` | `cli` (exchange) or one generic loopback client (fallback) |
-| `<cache>/flex/…` | `<cache>/resource-tokens/…`; old files are ignored, users run `dci-flex logout` once before uninstalling to revoke the old session |
+| client IDs `taskonomics-flex-cli`, `taskonomics-flex-service` | the generic CLI client (P1); the Flex IDs keep working for `dci-flex` |
+| `<cache>/flex/…` | `<cache>/resource-tokens/…`; users run `dci-flex logout` once before uninstalling to revoke the old session |
 | `dci-flex` binary from internal releases | `dci` from Homebrew, Scoop, WinGet, `.deb`/`.rpm` or `install.sh` |
 
-### 12.3 Removed after customers have moved
+### 13.3 Removed after customers have moved
 
 Only once every `dci-flex` and `dci gateway credential` user has switched,
 in a separate cleanup, these are removed:
@@ -599,54 +746,64 @@ in a separate cleanup, these are removed:
   `dci gateway credential` and `__gateway-login`. They print the broad
   session token to the client, which is why they should not outlive the
   migration.
+- In auth-service, the Flex server's `humanClient` and `workloadClient`
+  IDs, once no `dci-flex` session remains.
 
-Kept on the Flex side: the gateway's token verification, its RFC 9728
-metadata, its auth-service registration, and its client configuration
-snippets (§3.5).
+Kept on the Flex side: the gateway's token verification, its registry entry
+and metadata, and its client configuration snippets (§3.5).
 
-## 13. Non-goals
+## 14. Non-goals
 
 - Printing the `dci login` session token or an API key for a client.
   `dci auth token` requires `--resource`; there is no form that returns the
   broad token.
 - A generic OAuth client for third-party authorization servers. The command
-  talks to one issuer, the one `dci login` already trusts (§6.2).
-- Product knowledge: no Flex, MCP or gateway URL patterns, scope names or
-  lifetimes in the CLI.
-- Resources that require per-user browser consent at exchange time.
-- Storing resource refresh tokens in the exchange design, or any credential
-  in the OS keychain (the CLI keeps restish's file cache model).
-- Device-code login (RFC 8628) for headless humans; `dci login`'s manual
-  paste path covers that today.
+  talks to one issuer, the one `dci login` already trusts (§7.3).
+- Product knowledge: no Flex, MCP or gateway URL patterns, scope names,
+  client IDs per product, or lifetimes in the CLI.
+- Resources that require per-user consent at exchange time (phase 2).
+- Storing any credential in the OS keychain (the CLI keeps restish's file
+  cache model).
+- Device-code login (RFC 8628) for headless humans; the manual paste path
+  from `login_page.go` covers phase 1, and phase 2 needs no browser.
 - Proxying model or API traffic through the CLI.
-- Changing what `dci login` issues, or the `provided` AI path (§9).
+- Changing what `dci login` issues (unless core-services picks D1 option
+  (b)), or the `provided` AI path (§11).
 - A separately signed, notarized or attested binary.
 
-## 14. Open questions
+## 15. Open questions
 
-1. **Exchange or fallback.** Will auth-service accept the `cli` session,
-   DCI API keys and service-account tokens as RFC 8693 subjects for the
-   public `cli` client (A1, A2)? This decides whether §4.4 is ever built.
-2. **`dci auth` as a group.** `auth` is a `login` alias today. The spec
+For the CLI owners:
+
+1. **`dci auth` as a group.** `auth` is a `login` alias today. The spec
    keeps bare `dci auth` logging in. Alternatives: `dci token`, or
    `dci login token`.
+2. **`--login` flag or subcommand.** Phase 1's per-resource login as
+   `dci auth token --login` (proposed, because phase 2 makes it a no-op) or
+   as `dci auth login --resource`.
 3. **`DCI_API_KEY_FILE` scope.** CLI-wide (proposed) or `auth token` only.
 4. **Gating.** Hidden and server-gated (proposed), or an extra opt-in env
    variable during the pilot.
 5. **Dependency.** `github.com/gofrs/flock` as a new direct dependency, or
    a small in-repo `flock`/`LockFileEx` wrapper.
-6. **macOS signing.** `dci` ships unsigned through Homebrew and
+6. **Dev issuer.** How a pilot points the command at the dev issuer: a dev
+   `dci login` profile, or deriving the issuer under `DCI_API_BASE_URL`.
+7. **macOS signing.** `dci` ships unsigned through Homebrew and
    `install.sh`. Was notarization in #216 a customer requirement that `dci`
    must now meet, or a consequence of shipping a separate binary?
-7. **Dev issuer.** How a pilot points the command at the dev issuer: a dev
-   `dci login` profile, or deriving the token URL under `DCI_API_BASE_URL`.
 
-## 15. References
+For auth-service (phase 1): the generic client ID in P1, `dci-cli` or `cli`.
+
+For core-services (phase 2): D1 to D5 in §10.2, D1 first.
+
+## 16. References
 
 - RFC 6749 (OAuth 2.0), RFC 7009 (revocation), RFC 7636 (PKCE), RFC 8252
-  (native apps, loopback redirects), RFC 8693 (token exchange), RFC 8707
-  (resource indicators), RFC 9728 (protected resource metadata).
+  (native apps, loopback redirects), RFC 8414 (authorization server
+  metadata), RFC 8693 (token exchange), RFC 8707 (resource indicators),
+  RFC 9728 (protected resource metadata).
 - AI-FEDERATION-SPEC.md §4.5 and §5, ai_credentials.go.
 - login_page.go, main.go (`writeConfig`, `registerAuthCommands`,
   `applyAPIKeyAuth`, `restishCacheDir`), error_contract.go.
+- doiteng/omni#74691 (`services/auth-service/src/resourceServers/`).
 - doiteng/taskonomics-infrastructure#216 and its review thread.
