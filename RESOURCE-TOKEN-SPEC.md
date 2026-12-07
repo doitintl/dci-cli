@@ -1,6 +1,9 @@
 # Design spec: `dci auth token`, short-lived bearer tokens for DCI-protected resources
 
-Status: **draft for CLI owner review**, not implemented. Written 2026-12-07.
+Status: **long-term target, draft for CLI owner review**, not implemented.
+Written 2026-12-07. Owner approval and the auth-service work in §10 are
+expected to take a while; until both land, the existing helpers stay in
+use (§12).
 Audited at commit `67ff800` of this repo, and against the console
 authorization server (omni `services/auth-service`) on `dev` plus its
 unmerged Flex issuer branch. Every claim about existing code cites the
@@ -38,7 +41,7 @@ dci auth token --resource <url> [--scope <s>]...
 | T9 | Logout | `dci logout` and `dci login` delete every resource token; nothing to revoke server-side in the exchange design | §8 |
 | T10 | AI federation | Keep the `provided` vend path separate; share subject lookup and lifetime arithmetic only | §9 |
 | T11 | Rollout | Hidden command, server-gated, until auth-service and the first gateway ship | §11 |
-| T12 | Migration | `dci-flex` and its release, signing and notarization pipeline are deleted from #216 | §12 |
+| T12 | Migration | `dci-flex` and the fork's `dci gateway credential` stay in use until `dci auth token` ships; they are removed only after customers have moved | §12 |
 
 ## 2. Current state (verified)
 
@@ -73,7 +76,8 @@ Two consequences:
    console API. A resource server cannot verify it without the signing
    secret, and handing it to one would hand over the whole API. It must
    never be sent to a resource. (The `dci gateway credential` command in the
-   `doiteng/dci-cli` fork that #216 pins does exactly that; §12 retires it.)
+   `doiteng/dci-cli` fork that #216 pins does exactly that; §12 plans its
+   retirement once customers have moved.)
 2. The fixed `localhost:8484` callback is shared by every `dci login`. A
    credential helper that runs every two minutes cannot depend on it.
 
@@ -541,8 +545,8 @@ The CLI is public, so nothing user-visible ships before the server side:
    on their own; the CHANGELOG mentions `DCI_API_KEY_FILE` only.
 2. **R2, auth-service on dev.** A1 to A5 for one resource; pilot users
    configure the hidden command against dev (Q7).
-3. **R3, first gateway on prod.** `dci-flex` users move to
-   `dci auth token` (§12).
+3. **R3, first gateway on prod.** `dci-flex` users start moving to
+   `dci auth token` (§12); both work side by side.
 4. **R4, GA.** Unhide, add a README section and
    `command-docs/auth-token.yaml`, a minor version bump as a new command
    group (AGENTS.md versioning).
@@ -557,6 +561,18 @@ real binary under a helper-like caller with no TTY.
 
 ## 12. Migration from `dci-flex`
 
+### 12.1 Until `dci auth token` ships, nothing changes
+
+This spec is a long-term target. CLI owner approval and the auth-service
+work (§10) are expected to take a while. Until `dci auth token` is
+available on prod and customers have moved to it, the private `dci-flex`
+helper from doiteng/taskonomics-infrastructure#216, its release pipeline,
+and the `doiteng/dci-cli` fork's `dci gateway credential` stay in use and
+supported. Nothing below is removed as part of this spec or the change that
+implements it.
+
+### 12.2 Command mapping
+
 | `dci-flex` (#216) | `dci` |
 |---|---|
 | `dci-flex login --resource R` | `dci login` once (exchange design); `dci auth token --resource R --login` (fallback) |
@@ -568,7 +584,10 @@ real binary under a helper-like caller with no TTY.
 | `<cache>/flex/…` | `<cache>/resource-tokens/…`; old files are ignored, users run `dci-flex logout` once before uninstalling to revoke the old session |
 | `dci-flex` binary from internal releases | `dci` from Homebrew, Scoop, WinGet, `.deb`/`.rpm` or `install.sh` |
 
-Removed from taskonomics-infrastructure#216 once R3 lands:
+### 12.3 Removed after customers have moved
+
+Only once every `dci-flex` and `dci gateway credential` user has switched,
+in a separate cleanup, these are removed:
 
 - `.github/workflows/flex-cli-release.yml` and the `flex-cli-v*` tags,
   their protection rules and the `flex-cli-release` environment.
@@ -577,8 +596,9 @@ Removed from taskonomics-infrastructure#216 once R3 lands:
 - The `FLEX_APPLE_*` signing and notarization secrets and variables, the
   Developer ID certificate use, and the Sigstore bundle distribution.
 - The pin on the `doiteng/dci-cli` fork, and that fork's
-  `dci gateway credential` and `__gateway-login`, which print the broad
-  session token to the client and should not ship anywhere.
+  `dci gateway credential` and `__gateway-login`. They print the broad
+  session token to the client, which is why they should not outlive the
+  migration.
 
 Kept on the Flex side: the gateway's token verification, its RFC 9728
 metadata, its auth-service registration, and its client configuration
