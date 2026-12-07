@@ -38,7 +38,7 @@ dci auth token --resource <url> [--scope <s>]... [--login]
 | Service accounts | Exchange a console-iam service-account token (§6) | Same, plus personal DCI API keys as subjects |
 | Stored per resource | Rotating refresh token (30-day session) plus the access token | Only the access token; phase 2 deletes the phase 1 refresh tokens |
 | auth-service needs | omni#74691 deployed, plus P1 and P2 (§10.1) | A1 to A8 and the core-services decisions D1 to D5 (§10.2) |
-| Command surface | `dci auth token --resource R [--scope S] [--login]` | Unchanged; `--login` becomes unnecessary |
+| Command surface | `dci auth token --resource R [--scope S] [--login]` | Unchanged; `--login` is still needed for resources that stay on the phase 1 flow (§5.3) |
 
 ### 1.2 Decisions
 
@@ -51,7 +51,7 @@ dci auth token --resource <url> [--scope <s>]... [--login]
 | T5 | Scopes and endpoints | Scopes from the resource's protected-resource metadata (RFC 9728), endpoints from the issuer's metadata (RFC 8414); one generic client ID; no product knowledge in the CLI | §7 |
 | T6 | Trust | Credentials only ever go to the issuer `dci login` already uses, and only for a resource whose metadata names that issuer | §7.3 |
 | T7 | Cache | One file per resource and identity under the CLI cache dir, `flock`-serialized, atomic writes | §8 |
-| T8 | Renewal | Reuse a cached token only while ≥135 s remain (a 120 s client cache plus 15 s skew); fail rather than serve a token that cannot outlive the client's cache | §3.3 |
+| T8 | Renewal | Print a token, cached or fresh, only while ≥135 s remain (a 120 s client cache plus 15 s skew); fail rather than serve a token that cannot outlive the client's cache | §3.3 |
 | T9 | Logout | `dci logout` revokes and deletes every per-resource session | §9 |
 | T10 | AI federation | Keep the `provided` vend path separate; share subject lookup and lifetime arithmetic only | §11 |
 | T11 | Rollout | Hidden command, server-gated, until the first gateway works with it on prod | §12 |
@@ -186,13 +186,15 @@ dci auth token --resource <url> [--scope <s>]... [--login] [--min-validity <dura
   metadata must echo the exact string (§7.1).
 - `--scope` (repeatable): request a subset of the resource's
   `scopes_supported`. Omitted: request the full advertised set.
-- `--login` (phase 1, human path): run the per-resource browser login from
-  a terminal, store the session, and print nothing on stdout. Without it,
-  the command never opens a browser. In phase 2 it is accepted and reports
-  that no separate login is needed.
-- `--min-validity` (default `135s`): the shortest remaining lifetime the
-  command will print from cache. Clients with a different cache interval set
-  it to their interval plus 15 s.
+- `--login` (human path): run the per-resource browser login from a
+  terminal, store the session, and print nothing on stdout. Without it, the
+  command never opens a browser. In phase 2 it is still how a user creates
+  or replaces the session for a resource that stays on the phase 1 flow
+  (§5.3); for a resource reachable by exchange it reports that no separate
+  login is needed.
+- `--min-validity` (default `135s`): the shortest remaining lifetime of any
+  token the command prints, whether from cache or freshly issued. Clients
+  with a different cache interval set it to their interval plus 15 s.
 - `--output json`: prints `{"access_token", "token_type", "expires_at",
   "scope"}` for scripts that schedule their own renewal. The default output
   is the bare token followed by one newline.
@@ -207,11 +209,22 @@ the lockdown allowlist next to `login` and `logout`.
 recognized in `main()` before `run()`. A credential helper runs every two
 minutes per client, so it must not load the OpenAPI spec, start the update
 check or name-cache refresh, print onboarding, or touch customer context. It
-reads `apis.json` for the issuer and its own cache files directly.
+reads `apis.json` for the issuer (§7.3) and its own cache files directly.
+
+**Never inside `dci ai`.** The early dispatch skips `run()` and with it
+`guardAISessionChild` (ai_tools.go), so it checks for itself: with
+`DCI_AI_SESSION_CHILD=1` (`aiSessionChildEnvName`) it refuses with exit 2
+and prints nothing on stdout, so neither a model tool call nor a slash
+command can bring a bearer token into the conversation. `auth` is also
+added to `aiDeniedCommands` (ai_tools.go), which today lists `login` but
+not `auth`.
 
 **Which path.** With `DCI_API_KEY` or `DCI_API_KEY_FILE` set, the command
 uses the service-account exchange (§6) and refuses `--login`. Otherwise it
-uses the human path (§4 in phase 1, §5 in phase 2).
+uses the human path (§4 in phase 1, §5 in phase 2). The command never
+switches identity on its own after a key is rejected: a developer who keeps
+a personal key exported and wants the human path unsets both variables for
+the client and for `--login`, and the refusal says exactly that.
 
 ### 3.2 Output, prompts and exit codes
 
@@ -248,8 +261,12 @@ of 401s after the issuer recovers. Claude Code also re-runs the helper on a
 in-process `provided` source, which can serve a stale token until hard
 expiry because nothing caches it; §11.)
 
-A freshly issued token shorter than `--min-validity` (the issuer caps the
-lifetime at the session or account expiry) is printed but not cached.
+The same floor applies to a freshly issued token. When the issuer caps the
+lifetime below `--min-validity` because the phase 1 session or the service
+account is about to expire, the command prints nothing and exits 10 with the
+instruction for that identity (`--login`, or replace the key). Any rotated
+refresh token that came with the response is still stored first (§4.3), so
+the failure never costs the session.
 
 ### 3.4 Response checks
 
@@ -257,7 +274,9 @@ From the overlay's `flexExchange`, generalized: HTTP 200, `token_type`
 Bearer (case-insensitive), `issued_token_type` access token when present,
 `0 < expires_in ≤ 3600` (the CLI does not hard-code a product's 300 s cap),
 `access_token` non-empty without whitespace, at most 16 KiB, and a `scope`
-that, when present, is a subset of the requested scopes. A human-path
+that, when present, is a subset of the requested scopes for an exchange, or
+covers every requested scope for a phase 1 refresh (which carries the
+session's granted scope, §4.3). A human-path
 response must carry a new `refresh_token` in phase 1 (the issuer rotates on
 every grant); any other response's `refresh_token` is discarded. Bodies are
 read through a 64 KiB limit. Redirects are not followed on any request.
@@ -310,27 +329,40 @@ Built on `login_page.go`, not beside it:
   keeps `localhost:8484` unchanged.
 - The authorization request goes to the issuer's `authorization_endpoint`
   (§7.2) with `response_type=code`, the generic CLI client ID (P1),
-  `resource`, `scope` = the discovered scopes plus `offline_access`, a
-  43-character `state`, and an S256 `code_challenge`. The user sees the
+  `resource`, `scope` = the requested scopes (`--scope`, or every advertised
+  scope) plus `offline_access`, a 43-character `state`, and an S256
+  `code_challenge`. The user sees the
   console consent page, which names the resource and its scopes.
+- Before opening the browser the command reads the entry's `generation`
+  under the entry lock, then releases the lock. The browser wait is bounded
+  (four minutes, as in #216) and holds no lock (§8.2).
 - The code is redeemed at the `token_endpoint` with `code_verifier` and the
-  same `redirect_uri`. The response's refresh and access tokens go into the
-  resource's cache entry (§8).
-- If an entry already holds a refresh token, the command revokes it at the
-  `revocation_endpoint` before the new login replaces it; a failed revoke
-  keeps the entry and fails the login, so the old session is never orphaned.
-- The browser wait is bounded (four minutes, as in #216), and the entry lock
-  is not held during it (§8.2).
+  same `redirect_uri`. The new session is then committed under the entry
+  lock, after re-reading the entry:
+  - `generation` unchanged: revoke the stored refresh token, if any, at the
+    `revocation_endpoint`; store the new refresh token, granted scope and
+    access token; increment `generation`.
+  - `generation` changed (another `--login` committed, or `dci logout` ran,
+    while this one waited): do not store the new session. Revoke the new
+    refresh token and exit 10 asking the user to run `--login` again, so a
+    login started before a logout cannot bring a session back.
+  - A refresh token the command holds but cannot revoke (old or new) is
+    never dropped: it goes into the entry's `pending_revocation` list, which
+    every later `--login` and `dci logout` retries. No live session handle
+    is ever lost, which keeps #216's rule that a failed revoke must leave a
+    way to retry.
 
 ### 4.3 Helper calls
 
 1. Lock the entry. Re-read it (another helper may have renewed it).
 2. Access token with ≥ `--min-validity` left: print it.
 3. Otherwise refresh with the stored refresh token and `resource`. The
-   issuer rotates the refresh token on every refresh and **deletes the
-   session if a superseded one is ever presented**, so refreshes must be
-   serialized per entry, and the new refresh token is written atomically
-   before the access token is printed. If that write fails after a
+   refresh grant in omni#74691 takes no `scope`, so the new token carries
+   the session's granted scope; a `--scope` that is not a subset of it exits
+   11 with the `--login --scope` instruction. The issuer rotates the refresh
+   token on every refresh and **deletes the session if a superseded one is
+   ever presented**, so refreshes must be serialized per entry, and the new
+   refresh token is written atomically before the access token is printed. If that write fails after a
    successful refresh, the command exits 40 and tells the user to log in
    again, because the only valid refresh token was not saved.
 4. `invalid_grant` (session ended, revoked, replayed, or past its fixed
@@ -341,7 +373,7 @@ Built on `login_page.go`, not beside it:
 ### 4.4 State
 
 A phase 1 human entry holds the per-resource refresh token: a renewable
-credential for that one resource and scope set, mode 0600, until the
+credential for that one resource and its granted scopes, mode 0600, until the
 issuer's fixed session end. This is the one long-lived credential phase 1
 adds beyond what `dci login` stores. It is scoped to one audience, rotates
 on use, and is revocable server-side; phase 2 deletes it (§5.3).
@@ -382,14 +414,20 @@ for first-party resources the registry marks as exchangeable (D2).
 ### 5.2 Subject acquisition
 
 1. Read `dci:default.token`, `.type`, `.expires`, `.refresh` from
-   `cache.json` (path from `restishCacheDir()`; profile `default`).
+   `cache.json` in `realCacheDir()` (main.go), the persistent directory
+   even under `DCI_API_BASE_URL`; profile `default`.
 2. If the session token has more than 60 s left, use it.
 3. Otherwise refresh it with the stored refresh token against the profile's
    token URL, under the session lock (§8.2), then re-read: another helper
-   may have refreshed it while this one waited. Write back atomically.
-   `invalid_grant` exits 10 and leaves `cache.json` as it is, because
-   `dci login` owns it.
-4. No session: exit 10 (`Run dci login`).
+   may have refreshed it while this one waited. The write-back happens
+   under the same lock and only if `cache.json` still holds the refresh
+   token this helper used, so a `dci logout` or `dci login` that ran during
+   the request is never undone by a stale snapshot. `invalid_grant` exits
+   10 and leaves `cache.json` as it is, because `dci login` owns it.
+4. No usable session (none, or its refresh rejected): if a phase 1 entry
+   exists for this resource, use it as in §4.3. Only when neither path can
+   produce a token does the command exit 10 (`Run dci login`, or `--login`
+   for a resource that stays on the phase 1 flow).
 
 Doers need no customer context here: the resource URL carries any tenancy,
 and the token endpoint does not sit behind the console API's
@@ -398,15 +436,22 @@ customer-context middleware (unlike the AI vend endpoint, §11).
 ### 5.3 Moving from phase 1
 
 The command surface does not change; client configurations keep working.
-When a phase 2 exchange for a resource succeeds and the entry still holds a
-phase 1 refresh token, the command revokes that refresh token best-effort
-and rewrites the entry without it. A resource or issuer that refuses the
-exchange (`unsupported_grant_type`, `invalid_request` on the subject, or a
-resource not marked exchangeable) keeps the phase 1 behaviour for that
-resource, so phase 2 can roll out resource by resource. `dci login` and
-`dci logout` then also clear phase 2 entries, and the entry key carries a
-fingerprint of the subject (§8.1) so a token minted for one identity is
-never printed for another.
+
+- **Cleanup.** Phase 1 and phase 2 entries have different keys (§8.1).
+  After a phase 2 exchange for a resource succeeds, the command looks up
+  that resource's phase 1 entry explicitly, takes its lock, revokes its
+  refresh token and deletes the credential. If the revoke fails, the entry
+  is kept, so a later `dci logout` still holds the handle it needs to
+  revoke the live session.
+- **Fallback.** A resource or issuer that refuses the exchange
+  (`unsupported_grant_type`, `invalid_request` on the subject, or a
+  resource not marked exchangeable) keeps the phase 1 behaviour for that
+  resource, so phase 2 can roll out resource by resource. The same happens
+  when there is no usable `dci login` session but a phase 1 entry exists
+  (§5.2 step 4).
+- **Identity.** `dci login` and `dci logout` also clear phase 2 entries, and
+  the phase 2 key carries the session's identity (§8.1) so a token minted
+  for one user is never printed for another.
 
 ## 6. Service accounts (both phases)
 
@@ -415,18 +460,28 @@ and adds a file form for rotation without restarting the client:
 
 - `DCI_API_KEY`: unchanged; wins over everything.
 - `DCI_API_KEY_FILE` (new): a file holding the same token, read on every
-  invocation, trimmed, capped at 16 KiB, honored by every command (through
-  `applyAPIKeyAuth`), not only by `auth token`. This replaces #216's
-  `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
+  invocation, trimmed, capped at 16 KiB, honored by every command, not only
+  by `auth token`. This replaces #216's `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
+
+One resolver returns the key and the variable it came from, and every place
+that reads `DCI_API_KEY` today calls it instead of `os.Getenv`:
+`applyAPIKeyAuth` and `authSource` (main.go), the `login` and `logout`
+guards (`registerAuthCommands`), the `status` session lines,
+`invocation_preflight.go`, `open_command.go`, `name_completion.go` and the
+hints in `error_contract.go`. Diagnostics name the variable that supplied
+the key, so a file-only setup is never mistaken for an OAuth login.
 
 With either set, `dci auth token` sends the key as `subject_token` in a
 token exchange to the issuer's `token_endpoint`, with the generic CLI
 client ID (P1), `resource` and `scope`. In phase 1 the issuer accepts only
 console-iam service-account tokens (`verifyServiceAccountToken` in
 omni#74691) whose customer matches the resource and which hold the scopes'
-permissions; a personal API key gets `invalid_grant`, which the command
-reports as "this resource needs a service-account token" (exit 10).
-Phase 2 may also accept personal API keys (D4).
+permissions. Anything else gets `invalid_grant`, which also covers an
+expired or revoked key, so the CLI cannot tell a personal key from a dead
+one. It reports one general message (exit 10): the issuer rejected the key
+in `DCI_API_KEY` (or `DCI_API_KEY_FILE`); use an active service-account
+token with access to this resource, or unset both variables to use your own
+login. Phase 2 may also accept personal API keys (D4).
 
 The key never leaves the CLI except to the issuer's token endpoint, and the
 cache stores only its SHA-256 fingerprint (§8.1). Rotating the file changes
@@ -446,8 +501,9 @@ timeout, no redirects and a 64 KiB limit. It requires:
 - `authorization_servers` containing the DCI issuer (§7.3);
 - `scopes_supported` non-empty; `--scope` values must be members of it.
 
-The document is cached in the entry for its `Cache-Control: max-age`,
-capped at one hour. A 404 means the resource is not DCI-protected, or P2 has
+The document is cached in the resource's metadata file (§8.1) for its
+`Cache-Control: max-age`, capped at one hour, and is fetched only when the
+command has to request or renew a token. A 404 means the resource is not DCI-protected, or P2 has
 not shipped: exit 11 with that sentence, which is also the rollout gate's
 error (§12). Serving this document at the well-known path is P2.
 
@@ -461,12 +517,19 @@ The CLI fetches `<issuer>/.well-known/oauth-authorization-server`, which
 auth-service already serves (§2.2), requires `issuer` to equal the trusted
 issuer, and takes `authorization_endpoint`, `token_endpoint` and
 `revocation_endpoint` from it, each required to be on the issuer's origin.
-Cached for its `max-age`, capped at one hour.
+Cached in the metadata file for its `max-age`, capped at one hour.
 
 ### 7.3 Trust rule
 
 The trusted issuer is the origin of the token URL in the `dci login`
-profile (`apis.json`), today `https://console.doit.com`. The CLI sends
+profile (`apis.json`), today `https://console.doit.com`. Because the early
+dispatch skips `ensureConfig`, `apis.json` may not exist (a fresh CI
+runner, a container with no home directory, a read-only filesystem). Then
+the issuer is the origin of the token URL constant `writeConfig` writes,
+compiled into the binary; the command does not create `apis.json`. An
+`apis.json` that exists but cannot be parsed, or has no token URL, is an
+error (exit 2 with its path), never silently replaced by the default, and a
+value from a resource is never used as the issuer. The CLI sends
 service-account keys, refresh tokens, and in phase 2 the session token,
 only to that issuer's endpoints, and only for a resource whose metadata
 lists that issuer. A resource that names any other authorization server is
@@ -485,39 +548,69 @@ dev resources need a dev issuer configuration (§15 Q6).
 ### 8.1 Layout
 
 ```
-<restishCacheDir()>/resource-tokens/
-  <hex sha256(key)>.json   0600
-  <hex sha256(key)>.lock   0600
+<realCacheDir()>/resource-tokens/
+  <hex sha256(entry key)>.json      0600
+  <hex sha256(entry key)>.lock      0600
+  meta-<hex sha256(resource)>.json  0600
 ```
 
-directory 0700. `key` is the NUL-separated issuer origin, `resource`, sorted
-scope set, and path: for service accounts and phase 2, the subject
-fingerprint (SHA-256 of the key or session token); for phase 1 humans, the
-literal `human`, since the session itself is the identity. The file holds
-`{access_token, expires_at, scope, resource_metadata,
-resource_metadata_expires_at}` and, for phase 1 humans only,
-`refresh_token`. It never holds a service-account key, the `dci login`
-session token or its refresh token.
+directory 0700, always under `realCacheDir()` (main.go), never under the
+temporary directory `applyAPIBaseOverride` points `DCI_CACHE_DIR` at for a
+`DCI_API_BASE_URL` invocation, so the early-dispatched helper, `dci login`
+and `dci logout` all see the same files.
 
-Different resources, scope sets or identities never share a file, which
-covers #216's "shared credential across resources" test.
+**Entry key**: the NUL-separated issuer origin, `resource`, and identity.
+Identity is the literal `human` for phase 1 (the session is the identity);
+the `iss` and `sub` claims of the `dci login` session token for phase 2,
+read without verification and used only to partition the cache, so the key
+survives the hourly session refresh; and the SHA-256 of the key for service
+accounts. Scopes are not part of the key, so a scope change on the server or
+a `--scope` in the client config never hides an existing phase 1 session.
+
+**Entry file**: `generation`, `pending_revocation` (§4.2), for phase 1 the
+`refresh_token` and the session's `granted_scope`, and an `access_tokens`
+map keyed by the requested-scope marker: the sorted `--scope` values as
+given on the command line, or `*` when `--scope` is omitted. A helper call
+can therefore find its cached token from its own arguments, without first
+fetching metadata. Each access token keeps its own `scope` and `expires_at`.
+The file never holds a service-account key, the `dci login` session token or
+its refresh token.
+
+**Metadata file**: the resource's RFC 9728 document and the issuer's
+RFC 8414 document with their expiry (§7). It holds no credentials and is
+needed only when the command has to request or renew a token.
+
+Different resources or identities never share an entry, which covers #216's
+"shared credential across resources" test.
+
+**Pruning.** Service-account and phase 2 entries are disposable. Whenever
+the command writes to the directory it deletes such entries (JSON only,
+under their locks) whose newest access token expired more than an hour
+ago, so key rotation leaves no lasting files.
 
 ### 8.2 Locking
 
 - Each entry is serialized by `flock` on its `.lock` file
   (`github.com/gofrs/flock`, as in #216; a new direct dependency).
 - Phase 2 session refresh (§5.2) is serialized by a lock next to
-  `cache.json`. Data commands that refresh through restish do not take it;
-  they did not before either, and the legacy session refresh token does not
-  rotate, so a concurrent restish refresh can lose a write but not end the
-  session.
+  `cache.json` in `realCacheDir()`. `dci login`, `dci logout` and the
+  `DCI_API_BASE_URL` override's write-back of `cache.json` take the same
+  lock, and the helper writes back only if the refresh token it used is
+  still the one on disk (§5.2). Data commands that refresh through restish
+  internally do not take it; that is unchanged from today, and the legacy
+  session refresh token does not rotate, so such a race can lose a refresh
+  but cannot revive a logged-out session through the helper.
 - Waits are bounded to 5 s with 100 ms polling; on timeout, exit 40 with
   "another dci credential operation is running; retry shortly". After
   acquiring the lock the command re-reads the entry before renewing, so N
   concurrent helpers produce one refresh or exchange. In phase 1 this is a
   correctness requirement, not an optimization (§4.3).
-- No lock is held across a browser wait. `--login` takes the lock only to
-  revoke the old entry and to write the new one.
+- No lock is held across a browser wait. `--login` takes the lock to read
+  `generation` and again to commit (§4.2).
+- Lock files and the directory are never deleted. Removing a `.lock` file
+  while a helper holds or waits on it would let a second helper lock a new
+  file and replay a rotating refresh token. Logout and pruning delete only
+  JSON files, each under its own entry lock.
 
 ### 8.3 Writes and damage
 
@@ -539,18 +632,23 @@ opens the browser.
 
 ## 9. Logout and revocation
 
-- `dci logout` revokes every phase 1 refresh token in `resource-tokens/` at
-  the issuer's `revocation_endpoint`, then deletes the directory along with
-  the session keys. An entry whose revoke fails is kept so a retry can
-  revoke it, and the command says so; everything else is deleted.
+- `dci logout` goes through every entry in `realCacheDir()/resource-tokens/`
+  (§8.1), so it works the same under `DCI_API_BASE_URL`. Under each entry's
+  lock it revokes the phase 1 refresh token and every token in
+  `pending_revocation` at the issuer's `revocation_endpoint`, increments
+  `generation` (so an in-flight `--login` cannot commit, §4.2), and removes
+  the credentials from the JSON. Refresh tokens whose revoke failed stay in
+  `pending_revocation` for the next logout, and the command says so. The
+  `.lock` files and the directory stay (§8.2).
 - `dci auth token --resource R --login` revokes the previous session for
-  that resource first (§4.2).
+  that resource when it commits (§4.2).
 - Outstanding access tokens expire on their own within five minutes. If
   auth-service accepts RFC 7009 revocation of access tokens by `jti` (A6),
   `dci logout` also revokes cached unexpired ones best-effort.
 - Revoking the user, the service account, the permission or the resource on
   the server stops renewals at once.
-- Phase 2: `dci login` and `dci logout` also delete exchanged-token entries.
+- Phase 2: `dci login` and `dci logout` also delete exchanged-token entries,
+  under their locks.
 - `dci logout` with `DCI_API_KEY` set still refuses, as today; with only
   `DCI_API_KEY_FILE` set it likewise leaves the key alone.
 
@@ -567,14 +665,18 @@ decision.
   legacy `/sign-in/oauth` client, is possible but mixes the two flows) that
   is accepted for **every** registered resource server, for both the human
   grants and the workload exchange:
-  - `resourceClientRoute` (lookup.ts) falls back, for the generic ID, to the
-    one server whose `parseResource` accepts the request's `resource`, and
-    picks the human or workload route by `grant_type`. Every caller of the
-    lookup needs the resource for this: the token endpoint
-    (`authGenerateAccessToken.ts`) and authorize (`oauthAuthorize.ts`) have
-    it in the request, and the consent controllers (`oauthPending.ts`,
-    `oauthDecision.ts`, which call `humanClientRoute` with the cookie's
-    client ID) have it in the authorization-request cookie.
+  - For the generic ID, the lookup (lookup.ts) finds the one server whose
+    `parseResource` accepts the request's `resource`, then picks the client
+    by endpoint:
+    - authorize (`oauthAuthorize.ts`) and consent (`oauthPending.ts`,
+      `oauthDecision.ts`, which call `humanClientRoute` with the cookie's
+      client ID) always take the human client; they have no `grant_type`,
+      and the resource is in the request or the authorization-request
+      cookie;
+    - the token endpoint (`authGenerateAccessToken.ts`, through
+      `resourceClientRoute`) takes the human client for
+      `authorization_code` and `refresh_token` and the workload client for
+      token exchange.
   - Revocation for the generic ID finds the server from the stored session's
     `resource` instead of from the client ID.
   - Its redirect rule is `isLoopbackCallback`; its consent name is the CLI's
@@ -593,9 +695,15 @@ decision.
   `/.well-known/oauth-protected-resource/*` prefix next to
   `/.well-known/oauth-authorization-server` in the console load balancer
   path rules (`infra/envs/{dev,prod,personal}`) and the Cloudflare console
-  hosting rules (`infra/services/cloudflare/console-hosting`).
+  hosting rules (`infra/services/cloudflare/console-hosting`). P2 covers
+  resources on the console host, which includes every resource the Flex
+  server registers today.
 
-Resources (gateways), phase 1: accept access tokens whose `client_id` claim
+Resources (gateways), phase 1: a resource registered on any other HTTPS
+origin must serve, or proxy to auth-service, its own
+`/.well-known/oauth-protected-resource/<path>` on that origin, because the
+CLI fetches metadata from the resource's origin and follows no redirects
+(§7.1). accept access tokens whose `client_id` claim
 is the generic ID, if the verifier checks that claim at all; verify `iss`,
 `aud` = own canonical URL, `scope`, signature against the issuer's JWKS,
 and expiry; optionally answer 401 with `WWW-Authenticate: Bearer
@@ -703,8 +811,11 @@ written before printing, a concurrent-helper test proving one refresh,
 re-login revoking first, `invalid_grant` exit 10 without retry, wrong-issuer
 metadata refused before any credential is sent, resource and identity
 isolation, key-file rotation, read-only cache for service accounts,
-`dci logout` revoking and clearing, stdout containing exactly one token
-line. One e2e run of the real binary under a helper-like caller with no
+`dci logout` revoking and clearing (also under `DCI_API_BASE_URL`), a
+`--login` that loses to a concurrent logout not committing, refusal under
+`DCI_AI_SESSION_CHILD=1`, a missing `apis.json` falling back to the
+compiled-in issuer, a fresh token below `--min-validity` refused, stdout
+containing exactly one token line. One e2e run of the real binary under a helper-like caller with no
 TTY.
 
 ## 13. Migration from `dci-flex`
@@ -722,7 +833,7 @@ removed as part of this spec or the change that implements it.
 
 | `dci-flex` (#216) | `dci` |
 |---|---|
-| `dci-flex login --resource R` | `dci auth token --resource R --login` (phase 1); not needed in phase 2 |
+| `dci-flex login --resource R` | `dci auth token --resource R --login` (phase 1, and in phase 2 for resources still on the phase 1 flow) |
 | `dci-flex credential --resource R` | `dci auth token --resource R` |
 | `dci-flex logout --resource R` | `dci logout` |
 | `DCI_FLEX_RESOURCE` | `--resource` in the client config (no env equivalent) |
