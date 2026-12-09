@@ -1,0 +1,20 @@
+# Scaffolded by tools/commanddocs from the OpenAPI spec. Curate the examples
+# (two to four, common case first), then remove draft: true.
+command: get-datahub-invoice-import
+draft: true
+
+arguments:
+  id: "The import id returned when the invoice was uploaded or in the list of invoice imports."
+
+examples:
+  - description: "TODO: describe the common case (schema-generated example; verify every value)."
+    command: "dci get-datahub-invoice-import <datahub-invoice-import-id>"
+
+related:
+  [
+    create-datahub-dataset,
+    create-datahub-invoice-import,
+    delete-datahub-dataset,
+    delete-datahub-datasets,
+    delete-datahub-events-by-filter,
+  ]
