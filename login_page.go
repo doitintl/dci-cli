@@ -683,11 +683,14 @@ func (h *authorizationCodeHandler) Parameters() []cli.AuthParam {
 
 // OnRequest gets run before the request goes out on the wire.
 func (h *authorizationCodeHandler) OnRequest(request *http.Request, key string, params map[string]string) error {
+	apiKey := currentAPIKey()
+	// An exempt invocation with a broken key file may render local output
+	// but must not take any authenticated path, even if a header was set.
+	if apiKey.err != nil {
+		return apiKey.err
+	}
 	if request.Header.Get("Authorization") == "" {
-		if apiKey := currentAPIKey(); apiKey.source == apiKeyFileEnvName {
-			if apiKey.err != nil {
-				return apiKey.err
-			}
+		if apiKey.source == apiKeyFileEnvName {
 			request.Header.Set("Authorization", "Bearer "+apiKey.key)
 			return nil
 		}

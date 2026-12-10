@@ -723,11 +723,18 @@ func run() (exitCode int) {
 
 	// Resolve the API key once, before any other work: an unusable
 	// DCI_API_KEY_FILE fails every command here rather than letting any of
-	// them fall back to the OAuth session (api_key.go). The memo keeps every
-	// consumer in this invocation on the same answer.
+	// them fall back to the OAuth session (api_key.go). Help, version and
+	// completion never authenticate, so they run on, but with the failed
+	// resolution memoized like a usable one: every consumer in this
+	// invocation sees the same answer, and for them that answer is "no
+	// credentials", never the OAuth session.
 	apiKey := resolveAPIKey()
+	apiKeyExempt := apiKeyNotExempt
 	if apiKey.err != nil {
-		return reportExecutionError(apiKey.err, 0, configDir)
+		apiKeyExempt = apiKeyFailureExemption(os.Args)
+		if apiKeyExempt == apiKeyNotExempt {
+			return reportExecutionError(apiKey.err, 0, configDir)
+		}
 	}
 	invocationAPIKey = &apiKey
 	defer func() { invocationAPIKey = nil }()
@@ -831,6 +838,9 @@ func run() (exitCode int) {
 	cobra.OnInitialize(relaxResolvableArgsValidation)
 	os.Args = rewriteHelpFullFlag(os.Args)
 	os.Args = normalizeArgs(os.Args)
+	if apiKeyExempt == apiKeyExemptHelpFlag && !helpFlagReachesCommand(os.Args) {
+		return reportExecutionError(apiKey.err, 0, configDir)
+	}
 	if handled, completionExitCode := completionPreflight(os.Args); handled {
 		return completionExitCode
 	}
