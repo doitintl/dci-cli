@@ -494,9 +494,10 @@ and adds a file form for rotation without restarting the client:
   `DCI_API_KEY_FILE`.
 - `DCI_API_KEY_FILE` (new, CLI-wide, approved as Q3): a path to a file
   holding the same token. An empty path value is treated as unset. Read a
-  configured file once per invocation with a 16 KiB raw-byte limit, remove
-  one leading UTF-8 byte-order mark if present, then trim whitespace. This
-  replaces #216's `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
+  configured file once per invocation with a 16 KiB raw-byte limit (the
+  mark below counts toward it), remove one leading UTF-8 byte-order mark
+  (`EF BB BF`, as Windows editors write it) if present, then trim
+  whitespace. This replaces #216's `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
 
 One resolver returns the key and the variable it came from, and every place
 that reads `DCI_API_KEY` today calls it instead of `os.Getenv`:
@@ -513,8 +514,13 @@ and shell completion fail before any request with exit 10 and a diagnostic
 naming the variable and reason. Diagnostics never contain file contents.
 Help, version and completion (including the shell's hidden completion
 commands) stay usable, but retain the failed credential resolution and
-cannot use cached OAuth or any other identity. A failed key-file rotation
-must not make a service-account invocation run as whoever last signed in.
+cannot use cached OAuth or any other identity; completion also starts no
+background name refresh. Help is recognized before flags are parsed, so
+the CLI requires an unambiguous help request. A help-looking flag value
+(`--filter --help`), a help flag after `--`, or help canceled by
+`--help=false` does not count. All other invocations, including
+`dci auth token` and the detached refresh children, fail as above. A failed key-file rotation must not make a
+service-account invocation run as whoever last signed in.
 `dci login` (and bare `dci auth`) and `dci logout` refuse with a nonempty
 key-file path configured, as they do with `DCI_API_KEY`.
 
@@ -868,8 +874,9 @@ First, independent of `auth token`:
    (unreadable, empty after normalization, over 16 KiB) at more than one
    call site, a blank path variable, a UTF-8 BOM, rotation across
    invocations, and diagnostics naming the variable. Test that help,
-   version and completion still run with an invalid path, and that
-   completion does not pick up a cached OAuth identity. A `feat:` commit,
+   version and completion still run with an invalid path, that with a
+   seeded OAuth session they send no request carrying it, and that a
+   help-looking flag value or an operand after `--` still fails. A `feat:` commit,
    a CHANGELOG entry and a README mention. It needs no server change.
 
 Phase 1:
