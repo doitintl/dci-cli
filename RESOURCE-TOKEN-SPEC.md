@@ -1,16 +1,22 @@
 # Design spec: `dci auth token`, short-lived bearer tokens for DCI-protected resources
 
-Status: **draft for CLI owner review**, not implemented. Written 2026-12-07.
-Two phases. **Phase 1** ships as soon as the CLI owners approve it and
-auth-service has deployed doiteng/omni#74691 plus two small additions
-(§10.1). **Phase 2** is a long-term target that waits on decisions only
-core-services can make (§10.2). Until phase 1 ships and customers have
-moved, the existing helpers stay in use (§12).
+Status: **draft for CLI owner review**, not implemented. Written 2026-12-07,
+updated 2026-12-10 with the CLI owners' decisions on Q1 to Q6 (§15); Q7
+(macOS signing) is still open. Two phases. **Phase 1** ships once the CLI
+owners approve the spec and auth-service has deployed doiteng/omni#74691
+plus two small additions (§10.1). **Phase 2** is a long-term target that
+waits on decisions only core-services can make (§10.2); it is not approved.
+`DCI_API_KEY_FILE` (§6) was approved on its own and ships first, as a
+separate PR (§12 R0). Until phase 1 ships and customers have moved, the
+existing helpers stay in use (§13).
 
 Audited at commit `67ff800` of this repo, and against the console
 authorization server (omni `services/auth-service`) on `dev` and on
-omni#74691 at head `5024bae0bd8`. Every claim about existing code cites the
-function and file it comes from.
+omni#74691 at head `5024bae0bd8`. The 2026-12-10 update re-checked
+`dciConfigDir`, `ensureConfig`, `writeConfig` (main.go), the search synonyms
+(command_search.go) and hidden-command handling in the catalog
+(command_catalog.go) at the same commit. Every claim about existing code
+cites the function and file it comes from.
 
 Scope: one generic command that prints a short-lived, audience-bound bearer
 token for any resource that DCI's authorization server protects, so coding
@@ -47,14 +53,14 @@ dci auth token --resource <url> [--scope <s>]... [--login]
 | T1 | Command | `dci auth token --resource <url>` prints the token and nothing else on stdout; prompts and errors go to stderr; exit codes from the error contract | §3 |
 | T2 | Phase 1 human path | Per-resource authorization-code login with PKCE on a random loopback port, built on `login_page.go`; helper calls refresh it and never open a browser | §4 |
 | T3 | Phase 2 human path | Exchange the existing `dci login` session for a resource token; removes the per-resource refresh token | §5 |
-| T4 | Service accounts | `DCI_API_KEY` (as today) plus a new `DCI_API_KEY_FILE`; the key is the exchange subject, never sent to the resource | §6 |
+| T4 | Service accounts | `DCI_API_KEY` (as today) plus a new CLI-wide `DCI_API_KEY_FILE`, shipped first in its own PR; the key is the exchange subject, never sent to the resource | §6 |
 | T5 | Scopes and endpoints | Scopes from the resource's protected-resource metadata (RFC 9728), endpoints from the issuer's metadata (RFC 8414); one generic client ID; no product knowledge in the CLI | §7 |
 | T6 | Trust | Credentials only ever go to the issuer `dci login` already uses, and only for a resource whose metadata names that issuer | §7.3 |
-| T7 | Cache | One file per resource and identity under the CLI cache dir, `flock`-serialized, atomic writes | §8 |
+| T7 | Cache | One file per issuer, resource and identity under the CLI cache dir, serialized with `github.com/gofrs/flock`, atomic writes | §8 |
 | T8 | Renewal | Print a token, cached or fresh, only while ≥135 s remain (a 120 s client cache plus 15 s skew); fail rather than serve a token that cannot outlive the client's cache | §3.3 |
-| T9 | Logout | `dci logout` revokes and deletes every per-resource session | §9 |
+| T9 | Logout | `dci logout` revokes and deletes every per-resource session for the configured issuer | §9 |
 | T10 | AI federation | Keep the `provided` vend path separate; share subject lookup and lifetime arithmetic only | §11 |
-| T11 | Rollout | Hidden command, server-gated, until the first gateway works with it on prod | §12 |
+| T11 | Rollout | `DCI_API_KEY_FILE` first; then `token` as a hidden subcommand of a visible `auth` group, server-gated with no env flag, until the first gateway works with it on prod | §12 |
 | T12 | Migration | `dci-flex` and the fork's `dci gateway credential` stay in use until phase 1 ships and customers have moved; they are removed only then | §13 |
 
 ## 2. Current state (verified)
@@ -199,17 +205,40 @@ dci auth token --resource <url> [--scope <s>]... [--login] [--min-validity <dura
   "scope"}` for scripts that schedule their own renewal. The default output
   is the bare token followed by one newline.
 
-`auth` becomes a command group. Today `auth` is an **alias of `login`**
-(`registerAuthCommands`, main.go) and `command_search.go` maps it to
-`login`/`validate`. The group keeps `dci auth` with no subcommand running
-login, so nothing that types `dci auth` today changes. The group is added to
-the lockdown allowlist next to `login` and `logout`.
+The per-resource login is a flag on `token`, not a `dci auth login
+--resource R` subcommand (Q2): one command per resource, and `--login` is
+still needed in phase 2 for resources that stay on the phase 1 flow.
+
+**`auth` becomes its own command (Q1).** Today `auth` is an **alias of
+`login`** (`registerAuthCommands`, main.go).
+
+- `"auth"` is removed from `login`'s `Aliases`; `"init"` stays.
+- `dci auth` with no subcommand behaves exactly like `dci login` today:
+  same flags, output and exit codes, so scripts that type `dci auth` today
+  keep working. The visible differences are help text: `login` no longer
+  lists `auth` among its aliases, and because the group is runnable and
+  visible, `dci commands --json` gains an `auth` entry with login's flags
+  (`localCatalogEntries`, command_catalog.go). `token` never appears there
+  (§12 R1).
+- `token` is its only subcommand. This change adds no `dci auth login`,
+  `dci auth logout` or `dci auth status`.
+- `command_search.go` keeps its `"auth": {"login", "validate"}` synonym
+  unchanged; `token` is not added to it.
+- The group is added to the lockdown allowlist next to `login` and
+  `logout`.
+- Not a top-level `dci token`: a top-level name could collide with API
+  command names generated from the OpenAPI spec.
 
 **Early dispatch.** Like the overlay's `main.go` hunk, `dci auth token` is
 recognized in `main()` before `run()`. A credential helper runs every two
 minutes per client, so it must not load the OpenAPI spec, start the update
 check or name-cache refresh, print onboarding, or touch customer context. It
 reads `apis.json` for the issuer (§7.3) and its own cache files directly.
+It finds `apis.json` through `dciConfigDir()` (main.go), which honors
+`DCI_CONFIG_DIR`, never through `os.UserConfigDir()` directly. It ignores
+`DCI_API_BASE_URL`, which changes only the API base, never the login issuer
+(Q6). Bare `dci auth` is not early-dispatched; it goes through `run()` like
+`dci login`.
 
 **Never inside `dci ai`.** The early dispatch skips `run()` and with it
 `guardAISessionChild` (ai_tools.go), so it checks for itself: with
@@ -220,7 +249,9 @@ added to `aiDeniedCommands` (ai_tools.go), which today lists `login` but
 not `auth`.
 
 **Which path.** With `DCI_API_KEY` or `DCI_API_KEY_FILE` set, the command
-uses the service-account exchange (§6) and refuses `--login`. Otherwise it
+uses the service-account exchange (§6) and refuses `--login`. A
+`DCI_API_KEY_FILE` that cannot be used fails the command (§6); it never
+falls through to the human path. Otherwise it
 uses the human path (§4 in phase 1, §5 in phase 2). The command never
 switches identity on its own after a key is rejected: a developer who keeps
 a personal key exported and wants the human path unsets both variables for
@@ -235,7 +266,7 @@ goes to stderr. Codes come from `error_contract.go`:
 |---|---|---|---|
 | 0 | `exitSuccess` | token printed, or `--login` succeeded | nothing on success of a helper call |
 | 2 | `exitUsage` | bad flags or resource URL | usage line |
-| 10 | `exitAuthentication` | no session for this resource, refresh or subject rejected (`invalid_grant`) | `Run dci auth token --resource <url> --login, then retry.` (phase 2: `Run dci login`; service accounts: the `DCI_API_KEY` variant) |
+| 10 | `exitAuthentication` | no session for this resource, refresh or subject rejected (`invalid_grant`), or `DCI_API_KEY_FILE` unusable (§6) | `Run dci auth token --resource <url> --login, then retry.` (phase 2: `Run dci login`; service accounts: the `DCI_API_KEY` variant; an unusable key file: the §6 message) |
 | 11 | `exitAuthorization` | issuer refused this resource or scope (`invalid_target`, `invalid_scope`, `access_denied`, `unauthorized_client`), or metadata names another issuer | which of the two, naming the resource |
 | 40 | `exitServer` | issuer 5xx or `temporarily_unavailable`, malformed response, lock timeout | one line, no response body |
 | 41 | `exitNetwork` | issuer or metadata unreachable | one line |
@@ -449,7 +480,8 @@ The command surface does not change; client configurations keep working.
   resource, so phase 2 can roll out resource by resource. The same happens
   when there is no usable `dci login` session but a phase 1 entry exists
   (§5.2 step 4).
-- **Identity.** `dci login` and `dci logout` also clear phase 2 entries, and
+- **Identity.** `dci login` and `dci logout` also clear phase 2 entries for
+  their issuer (§9), and
   the phase 2 key carries the session's identity (§8.1) so a token minted
   for one user is never printed for another.
 
@@ -458,10 +490,12 @@ The command surface does not change; client configurations keep working.
 The CLI keeps configuring non-interactive identities the way it does now,
 and adds a file form for rotation without restarting the client:
 
-- `DCI_API_KEY`: unchanged; wins over everything.
-- `DCI_API_KEY_FILE` (new): a file holding the same token, read on every
-  invocation, trimmed, capped at 16 KiB, honored by every command, not only
-  by `auth token`. This replaces #216's `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
+- `DCI_API_KEY`: unchanged; wins over everything. When it is set, the CLI
+  does not open `DCI_API_KEY_FILE` at all.
+- `DCI_API_KEY_FILE` (new, CLI-wide, approved as Q3): a file holding the
+  same token, read on every invocation and trimmed, honored by every
+  command, not only by `auth token`. This replaces #216's
+  `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
 
 One resolver returns the key and the variable it came from, and every place
 that reads `DCI_API_KEY` today calls it instead of `os.Getenv`:
@@ -470,6 +504,23 @@ guards (`registerAuthCommands`), the `status` session lines,
 `invocation_preflight.go`, `open_command.go`, `name_completion.go` and the
 hints in `error_contract.go`. Diagnostics name the variable that supplied
 the key, so a file-only setup is never mistaken for an OAuth login.
+
+**An unusable key file is an error, never a fallback.** If
+`DCI_API_KEY_FILE` is set (and `DCI_API_KEY` is not) but the file cannot be
+read, is empty after trimming, or is larger than 16 KiB, every command
+fails before sending any request, with exit 10 and one stderr line that
+names `DCI_API_KEY_FILE` and the reason (for example "DCI_API_KEY_FILE is
+set but its file is empty; fix the file or unset DCI_API_KEY_FILE"). The
+message never includes file contents. The CLI never silently falls back to
+the OAuth session or any other identity, so a broken rotation cannot turn a
+service-account job into a call as whoever last ran `dci login` on that
+machine. `dci login` (and bare `dci auth`) and `dci logout` refuse with a
+key file set, as they do today with `DCI_API_KEY`.
+
+**Shipped first, on its own (§12 R0).** `DCI_API_KEY_FILE` is
+user-visible and works without `auth token`, so it lands as a separate PR
+before `auth token`: a `feat:` commit, a CHANGELOG entry and a README
+mention. `auth token` then only consumes the resolver.
 
 With either set, `dci auth token` sends the key as `subject_token` in a
 token exchange to the issuer's `token_endpoint`, with the generic CLI
@@ -521,12 +572,14 @@ Cached in the metadata file for its `max-age`, capped at one hour.
 
 ### 7.3 Trust rule
 
-The trusted issuer is the origin of the token URL in the `dci login`
-profile (`apis.json`), today `https://console.doit.com`. Because the early
-dispatch skips `ensureConfig`, `apis.json` may not exist (a fresh CI
-runner, a container with no home directory, a read-only filesystem). Then
-the issuer is the origin of the token URL constant `writeConfig` writes,
-compiled into the binary; the command does not create `apis.json`. An
+The trusted issuer is the origin of `auth.params.token_url` in the
+`default` profile of the `dci login` configuration: the `apis.json` in
+`dciConfigDir()`, which honors `DCI_CONFIG_DIR` (§3.1). Today that is
+`https://console.doit.com`. Because the early dispatch skips
+`ensureConfig`, `apis.json` may not exist (a fresh CI runner, a container
+with no home directory, a read-only filesystem). Then the issuer is the
+origin of the production token URL constant `writeConfig` writes, compiled
+into the binary; the command does not create `apis.json`. An
 `apis.json` that exists but cannot be parsed, or has no token URL, is an
 error (exit 2 with its path), never silently replaced by the default, and a
 value from a resource is never used as the issuer. The CLI sends
@@ -540,8 +593,11 @@ cannot redirect a credential anywhere.
 The generic client ID is the only OAuth constant the CLI adds. It is one
 value for every resource, not a per-product list.
 
-Under `DCI_API_BASE_URL` the profile's token URL is unchanged today, so
-dev resources need a dev issuer configuration (§15 Q6).
+The issuer is never derived from `DCI_API_BASE_URL`, and `dci auth token`
+ignores that variable: today it changes only the API base, never the login
+issuer, and that stays as is. A non-production issuer comes only from a
+`DCI_CONFIG_DIR` whose `apis.json` names it (Q6, §12 R2); there is no
+separate environment variable or flag for it.
 
 ## 8. Cache
 
@@ -567,7 +623,15 @@ survives the hourly session refresh; and the SHA-256 of the key for service
 accounts. Scopes are not part of the key, so a scope change on the server or
 a `--scope` in the client config never hides an existing phase 1 session.
 
-**Entry file**: `generation`, `pending_revocation` (§4.2), for phase 1 the
+Because the key includes the issuer origin, sessions for different issuers
+can share one directory: a pilot running against the dev issuer through its
+own `DCI_CONFIG_DIR` (§12 R2) and the same user's production setup both
+use `realCacheDir()/resource-tokens/` without ever reading or overwriting
+each other's entries.
+
+**Entry file**: the `issuer` origin and `resource` in clear (so logout can
+tell which issuer an entry belongs to, §9), `generation`,
+`pending_revocation` (§4.2), for phase 1 the
 `refresh_token` and the session's `granted_scope`, and an `access_tokens`
 map keyed by the requested-scope marker: the sorted `--scope` values as
 given on the command line, or `*` when `--scope` is omitted. A helper call
@@ -590,8 +654,10 @@ ago, so key rotation leaves no lasting files.
 
 ### 8.2 Locking
 
-- Each entry is serialized by `flock` on its `.lock` file
-  (`github.com/gofrs/flock`, as in #216; a new direct dependency).
+- Each entry is serialized by a file lock on its `.lock` file, using
+  `github.com/gofrs/flock` (as #216 does) as a new direct dependency at its
+  latest stable release (Q5). There is no in-repo `flock`/`LockFileEx`
+  wrapper; the library covers Unix and Windows.
 - Phase 2 session refresh (§5.2) is serialized by a lock next to
   `cache.json` in `realCacheDir()`. `dci login`, `dci logout` and the
   `DCI_API_BASE_URL` override's write-back of `cache.json` take the same
@@ -600,7 +666,9 @@ ago, so key rotation leaves no lasting files.
   internally do not take it; that is unchanged from today, and the legacy
   session refresh token does not rotate, so such a race can lose a refresh
   but cannot revive a logged-out session through the helper.
-- Waits are bounded to 5 s with 100 ms polling; on timeout, exit 40 with
+- Waits are bounded to 5 s with 100 ms polling, implemented as
+  `TryLockContext` with a 100 ms retry delay under a context with a 5 s
+  deadline; on timeout, exit 40 with
   "another dci credential operation is running; retry shortly". After
   acquiring the lock the command re-reads the entry before renewing, so N
   concurrent helpers produce one refresh or exchange. In phase 1 this is a
@@ -633,8 +701,14 @@ opens the browser.
 ## 9. Logout and revocation
 
 - `dci logout` goes through every entry in `realCacheDir()/resource-tokens/`
-  (§8.1), so it works the same under `DCI_API_BASE_URL`. Under each entry's
-  lock it revokes the phase 1 refresh token and every token in
+  (§8.1), so it works the same under `DCI_API_BASE_URL`. It acts only on
+  entries whose `issuer` is the trusted issuer of the current configuration
+  (§7.3), because the trust rule never sends a credential to any other
+  issuer. Entries for another issuer (a dev pilot sharing the directory,
+  §8.1) are left alone, and logout says how many it skipped and that they
+  are cleared by running `dci logout` with that issuer's `DCI_CONFIG_DIR`.
+  Under each entry's lock it revokes the phase 1 refresh token and every
+  token in
   `pending_revocation` at the issuer's `revocation_endpoint`, increments
   `generation` (so an in-flight `--login` cannot commit, §4.2), and removes
   the credentials from the JSON. Refresh tokens whose revoke failed stay in
@@ -647,10 +721,10 @@ opens the browser.
   `dci logout` also revokes cached unexpired ones best-effort.
 - Revoking the user, the service account, the permission or the resource on
   the server stops renewals at once.
-- Phase 2: `dci login` and `dci logout` also delete exchanged-token entries,
-  under their locks.
+- Phase 2: `dci login` and `dci logout` also delete exchanged-token entries
+  for the current issuer, under their locks.
 - `dci logout` with `DCI_API_KEY` set still refuses, as today; with only
-  `DCI_API_KEY_FILE` set it likewise leaves the key alone.
+  `DCI_API_KEY_FILE` set it refuses the same way, naming that variable (§6).
 
 ## 10. What auth-service and resources have to support
 
@@ -779,27 +853,92 @@ separate decision for AI-FEDERATION-SPEC.
 
 ## 12. Rollout
 
-The CLI is public, so nothing user-visible ships before the server side
-works.
+The CLI is public, so nothing user-visible about resource tokens ships
+before the server side works. Only the pieces that work on their own ship
+visibly earlier: `DCI_API_KEY_FILE` (R0) and the `auth` command, which
+behaves exactly like `dci login` (R1).
+
+First, independent of `auth token`:
+
+0. **R0, `DCI_API_KEY_FILE`.** Approved on its own (Q3) and shipped as a
+   separate PR before any `auth token` code: the resolver and its call
+   sites, the unusable-file error and the no-fallback rule (§6), tests for
+   precedence (`DCI_API_KEY` wins and the file is not opened), each failure
+   (unreadable, empty after trimming, over 16 KiB) at more than one call
+   site, rotation between two invocations, and diagnostics naming the
+   variable. A `feat:` commit, a CHANGELOG entry and a README mention. It
+   needs no server change.
 
 Phase 1:
 
-1. **R1, CLI behind a hidden command.** Once the CLI owners approve this
-   spec, `dci auth token` ships `Hidden: true`, left out of
-   `dci commands --json`, the Help Center reference, curated command docs,
-   completion and the README. No env flag: the server is the gate. Until P1
-   and P2 are deployed, every call ends in a metadata 404 or
-   `unauthorized_client`, reported as "this resource is not available for
-   DCI tokens yet" (exit 11). The `dci auth` group and `DCI_API_KEY_FILE`
-   can ship visibly, since they work on their own; the CHANGELOG mentions
-   `DCI_API_KEY_FILE` only.
+1. **R1, CLI behind a hidden subcommand (Q4).** Once the CLI owners
+   approve this spec, the `auth` command (§3.1) ships visible, and its
+   `token` subcommand ships `Hidden: true`; the hidden flag is on `token`
+   only, never on the group. `token` is left out of `dci commands --json`,
+   the Help Center reference, curated command docs, completion, the
+   README, `command_search.go` and the bundled skill (`skills/dci-cli/`). No
+   env flag: the server is the gate. Until P1 and P2 are deployed, every
+   call ends in a metadata 404 or `unauthorized_client`, reported as "this
+   resource is not available for DCI tokens yet" (exit 11). A test asserts
+   that `token` is hidden and missing from `dci commands --json`; R4
+   removes that test. No CHANGELOG or README text mentions `token` before
+   R4.
 2. **R2, dev.** omni#74691, P1 and P2 on dev; pilot users configure the
-   hidden command against a dev gateway (§15 Q6).
+   hidden command against a dev gateway through `DCI_CONFIG_DIR` (Q6), with
+   no new environment variable or flag. Point `DCI_CONFIG_DIR` at a
+   directory whose `apis.json` sets the `default` profile's
+   `authorize_url` and `token_url` to the dev console. `dci.base` must stay
+   a valid `https` URL: `ensureConfig` (main.go) rewrites the whole file
+   with production values if it is not, which would silently drop the dev
+   issuer. `<dev-console-host>` is a placeholder:
+
+   ```json
+   {
+     "$schema": "https://rest.sh/schemas/apis.json",
+     "dci": {
+       "base": "https://api.doit.com",
+       "profiles": {
+         "default": {
+           "auth": {
+             "name": "oauth-authorization-code",
+             "params": {
+               "authorize_url": "https://<dev-console-host>/sign-in/oauth",
+               "client_id": "cli",
+               "token_url": "https://<dev-console-host>/api/auth/token"
+             }
+           }
+         }
+       },
+       "tls": {}
+     }
+   }
+   ```
+
+   ```sh
+   export DCI_CONFIG_DIR="$HOME/.config/dci-dev"   # holds the apis.json above
+   dci login
+   dci auth token --resource "https://<dev-console-host>/<resource-path>" --login
+   ```
+
+   Run `dci login` and `dci auth token` with the same `DCI_CONFIG_DIR`,
+   including in the client's helper configuration (for example
+   `DCI_CONFIG_DIR=… /opt/homebrew/bin/dci auth token …` as Claude Code's
+   `apiKeyHelper`, or `command = "/usr/bin/env"` with
+   `DCI_CONFIG_DIR=…` as the first argument for Codex). Resource tokens for
+   dev and prod share `realCacheDir()/resource-tokens/` safely (§8.1).
+   The `dci login` session is different: `cache.json` lives in the cache
+   directory, not the config directory, and its keys do not include the
+   issuer, so a `dci login` under the dev `DCI_CONFIG_DIR` replaces the
+   user's production `dci login` session. Phase 1 does not use that
+   session (§4); a pilot who wants to keep both also sets a separate
+   `DCI_CACHE_DIR` for the dev setup.
 3. **R3, prod.** The same on prod. `dci-flex` users start moving to
    `dci auth token`; both work side by side (§13).
 4. **R4, GA.** Unhide, add a README section and
-   `command-docs/auth-token.yaml`, a minor version bump as a new command
-   group (AGENTS.md versioning).
+   `command-docs/auth-token.yaml`, delete the hidden-command test from R1,
+   and make the release a minor version bump as a notable milestone
+   (AGENTS.md versioning; the `auth` group itself is already visible since
+   R1).
 
 Phase 2, after core-services decides D1 to D5 and A1 to A8 ship: a CLI
 release tries the exchange first and falls back to the phase 1 flow per
@@ -814,9 +953,14 @@ isolation, key-file rotation, read-only cache for service accounts,
 `dci logout` revoking and clearing (also under `DCI_API_BASE_URL`), a
 `--login` that loses to a concurrent logout not committing, refusal under
 `DCI_AI_SESSION_CHILD=1`, a missing `apis.json` falling back to the
-compiled-in issuer, a fresh token below `--min-validity` refused, stdout
-containing exactly one token line. One e2e run of the real binary under a helper-like caller with no
-TTY.
+compiled-in issuer, the issuer read from `apis.json` under `DCI_CONFIG_DIR`
+and unaffected by `DCI_API_BASE_URL`, `dci logout` leaving another issuer's
+entries alone, a fresh token below `--min-validity` refused, stdout
+containing exactly one token line. For the `auth` command: bare `dci auth`
+matches `dci login` in flags, output and exit codes; `login` no longer has
+the `auth` alias but keeps `init`; `token` is hidden and missing from
+`dci commands --json` (removed at R4). One e2e run of the real binary under
+a helper-like caller with no TTY.
 
 ## 13. Migration from `dci-flex`
 
@@ -884,22 +1028,36 @@ and metadata, and its client configuration snippets (§3.5).
 
 ## 15. Open questions
 
-For the CLI owners:
+For the CLI owners. Q1 to Q6 were decided in the CLI owner review on
+2026-12-10 ([PR comment](https://github.com/doitintl/dci-cli/pull/219#issuecomment-7590512370));
+Q7 is still open.
 
-1. **`dci auth` as a group.** `auth` is a `login` alias today. The spec
-   keeps bare `dci auth` logging in. Alternatives: `dci token`, or
-   `dci login token`.
-2. **`--login` flag or subcommand.** Phase 1's per-resource login as
-   `dci auth token --login` (proposed, because phase 2 makes it a no-op) or
-   as `dci auth login --resource`.
-3. **`DCI_API_KEY_FILE` scope.** CLI-wide (proposed) or `auth token` only.
-4. **Gating.** Hidden and server-gated (proposed), or an extra opt-in env
-   variable during the pilot.
-5. **Dependency.** `github.com/gofrs/flock` as a new direct dependency, or
-   a small in-repo `flock`/`LockFileEx` wrapper.
-6. **Dev issuer.** How a pilot points the command at the dev issuer: a dev
-   `dci login` profile, or deriving the issuer under `DCI_API_BASE_URL`.
-7. **macOS signing.** `dci` ships unsigned through Homebrew and
+1. **`dci auth` as a group. Resolved: `dci auth token`.** `auth` becomes its
+   own command; with no subcommand it behaves exactly like `dci login`.
+   `"auth"` leaves `login`'s aliases, `"init"` stays; no `dci auth login`,
+   `logout` or `status` in this change; the `command_search.go` synonym is
+   unchanged. Not `dci token`, which could collide with generated API
+   command names. (§3.1)
+2. **`--login` flag or subcommand. Resolved: `dci auth token --resource R
+   --login`**, no `dci auth login --resource R`. Reason: one command per
+   resource, and `--login` is still needed in phase 2 for resources that
+   stay on the phase 1 flow (§3.1, §5.3, §13.2).
+3. **`DCI_API_KEY_FILE` scope. Resolved: CLI-wide**, through the single
+   resolver; `DCI_API_KEY` wins; an unusable file fails every command and
+   never falls back to another identity. It ships first as its own PR with
+   a `feat:` commit, a CHANGELOG entry and a README mention. (§6, §12 R0)
+4. **Gating. Resolved: hidden and server-gated, no env flag.** `Hidden:
+   true` on `token` only; the `auth` group is visible. `token` is also left
+   out of `command_search.go` and `skills/dci-cli/`, with a test that it is
+   hidden and missing from `dci commands --json`, removed at R4. (§12 R1)
+5. **Dependency. Resolved: `github.com/gofrs/flock`**, latest stable
+   release, as a new direct dependency; no in-repo wrapper; the bounded
+   wait uses `TryLockContext`. (§8.2)
+6. **Dev issuer. Resolved: `DCI_CONFIG_DIR`**, with no new environment
+   variable or flag. The issuer comes from `apis.json` in `dciConfigDir()`,
+   never from `DCI_API_BASE_URL`, which `dci auth token` ignores. (§3.1,
+   §7.3, §8.1, §12 R2)
+7. **macOS signing (open).** `dci` ships unsigned through Homebrew and
    `install.sh`. Was notarization in #216 a customer requirement that `dci`
    must now meet, or a consequence of shipping a separate binary?
 
@@ -914,7 +1072,11 @@ For core-services (phase 2): D1 to D5 in §10.2, D1 first.
   metadata), RFC 8693 (token exchange), RFC 8707 (resource indicators),
   RFC 9728 (protected resource metadata).
 - AI-FEDERATION-SPEC.md §4.5 and §5, ai_credentials.go.
-- login_page.go, main.go (`writeConfig`, `registerAuthCommands`,
-  `applyAPIKeyAuth`, `restishCacheDir`), error_contract.go.
+- login_page.go, main.go (`writeConfig`, `ensureConfig`, `dciConfigDir`,
+  `registerAuthCommands`, `applyAPIKeyAuth`, `restishCacheDir`,
+  `realCacheDir`), error_contract.go, command_search.go, command_catalog.go
+  (`localCatalogEntries` skips hidden subcommands).
+- CLI owner decisions on Q1 to Q6:
+  https://github.com/doitintl/dci-cli/pull/219#issuecomment-7590512370
 - doiteng/omni#74691 (`services/auth-service/src/resourceServers/`).
 - doiteng/taskonomics-infrastructure#216 and its review thread.
