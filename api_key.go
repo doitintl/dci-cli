@@ -11,23 +11,31 @@ package main
 // Precedence and failure rules:
 //   - A non-empty DCI_API_KEY wins, exactly as before, and the file is never
 //     opened.
-//   - Otherwise a configured DCI_API_KEY_FILE is read on every invocation (a
+//   - An empty DCI_API_KEY_FILE counts as unset, like an empty DCI_API_KEY.
+//   - Otherwise a non-empty DCI_API_KEY_FILE is read on every invocation (a
 //     rotated file takes effect on the next command), capped at
-//     apiKeyFileMaxBytes raw bytes and trimmed.
-//   - A key file that cannot be read, is empty after trimming, or is larger
-//     than the cap fails the invocation before any work (run()), with an
-//     error naming DCI_API_KEY_FILE. It never falls back to the OAuth session
-//     or any other identity: a broken rotation must not turn a
-//     service-account job into a call as whoever last ran dci login.
+//     apiKeyFileMaxBytes raw bytes, stripped of one leading UTF-8 byte-order
+//     mark (Windows editors add one) and trimmed.
+//   - A key file that cannot be read, is empty after that, or is larger than
+//     the cap fails the invocation before any work (run()), with an error
+//     naming DCI_API_KEY_FILE. The exception is an invocation that never
+//     authenticates (help, version, completion; apiKeyFailureExemption): it
+//     runs, but with the failed resolution memoized, so it still sees no
+//     credentials. Nothing ever falls back to the OAuth session or any other
+//     identity: a broken rotation must not turn a service-account job into a
+//     call as whoever last ran dci login.
 //   - Neither the key nor the file's contents ever appear in output.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/rest-sh/restish/cli"
 )
 
 const (
@@ -38,6 +46,10 @@ const (
 	// being read whole and sent as a bearer token.
 	apiKeyFileMaxBytes = 16 * 1024
 )
+
+// utf8ByteOrderMark is what Notepad and some other Windows editors write at
+// the start of a UTF-8 file.
+var utf8ByteOrderMark = []byte{0xEF, 0xBB, 0xBF}
 
 // apiKeyResolution is the outcome of resolving the API key for one
 // invocation. source names the variable that configured a key ("" when
@@ -77,8 +89,10 @@ func resolveAPIKey() apiKeyResolution {
 	if key := os.Getenv(apiKeyEnvName); key != "" {
 		return apiKeyResolution{key: key, source: apiKeyEnvName}
 	}
-	path, configured := os.LookupEnv(apiKeyFileEnvName)
-	if !configured {
+	// Empty means unset, as for DCI_API_KEY: `DCI_API_KEY_FILE=` is how
+	// env files and CI templates leave a variable blank.
+	path := os.Getenv(apiKeyFileEnvName)
+	if path == "" {
 		return apiKeyResolution{}
 	}
 	key, err := readAPIKeyFile(path)
@@ -86,6 +100,105 @@ func resolveAPIKey() apiKeyResolution {
 		return apiKeyResolution{source: apiKeyFileEnvName, err: err}
 	}
 	return apiKeyResolution{key: key, source: apiKeyFileEnvName}
+}
+
+// apiKeyExemption says whether, and why, an invocation may run even though
+// DCI_API_KEY_FILE is unusable.
+type apiKeyExemption int
+
+const (
+	apiKeyNotExempt apiKeyExemption = iota
+	// apiKeyExemptCommand: help, version, completion or cobra's hidden
+	// __complete/__completeNoDesc as the first word, or a lone --version.
+	apiKeyExemptCommand
+	// apiKeyExemptHelpFlag: --help, -h or --help-full on any command. run()
+	// re-checks it once the command tree exists (helpFlagReachesCommand).
+	apiKeyExemptHelpFlag
+)
+
+// apiKeyFailureExemption classifies os.Args as run() first sees it: before
+// cli.Init (no flag sets exist yet), rewriteHelpFullFlag and normalizeArgs.
+// None of the exempt invocations sends credentials. They still run with the
+// failed resolution memoized, so every credential consumer sees "API key
+// configured, no key" and nothing falls back to the OAuth session.
+//
+// Without flag sets the scan errs toward failing: a help token counts only
+// when every word before it is a plain word (a command or an operand). After
+// any other flag it does not, because pflag hands a value-taking long flag the
+// next argument even when that argument starts with "-" (`--filter --help`
+// filters by the string "--help"), and after `--` it is an operand. Those
+// invocations fail with the key-file error like every other command. Only
+// the boolean --agent/--no-agent flags are skipped, since run() already
+// resolves them from os.Args the same way.
+func apiKeyFailureExemption(args []string) apiKeyExemption {
+	words := make([]string, 0, len(args))
+	terminated := false
+	for index, arg := range args {
+		if index == 0 {
+			continue
+		}
+		if arg == "--" {
+			terminated = true
+		}
+		if !terminated && isAgentModeFlagArg(arg) {
+			continue
+		}
+		words = append(words, arg)
+	}
+	if len(words) == 0 {
+		// Bare dci opens the AI session at a terminal.
+		return apiKeyNotExempt
+	}
+	switch words[0] {
+	case "help", "version", "completion", "__complete", "__completeNoDesc":
+		return apiKeyExemptCommand
+	case "--version":
+		if len(words) == 1 {
+			return apiKeyExemptCommand
+		}
+		return apiKeyNotExempt
+	}
+	for i, word := range words {
+		switch word {
+		case "--help", "-h", "--help-full":
+			// A later explicit value or a group of short flags can
+			// cancel help. Inspect even after --, which might have been
+			// consumed as a value by a preceding flag.
+			for _, later := range words[i+1:] {
+				shortFlag := strings.HasPrefix(later, "-") && !strings.HasPrefix(later, "--")
+				if shortFlag || strings.HasPrefix(later, "--help=") {
+					return apiKeyNotExempt
+				}
+			}
+			return apiKeyExemptHelpFlag
+		}
+		if strings.HasPrefix(word, "-") {
+			return apiKeyNotExempt
+		}
+	}
+	return apiKeyNotExempt
+}
+
+func isAgentModeFlagArg(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return name == "--agent" || name == "--no-agent"
+}
+
+// helpFlagReachesCommand is the second check for apiKeyExemptHelpFlag, run
+// once the command tree exists (args after normalizeArgs). A command that
+// disables flag parsing gets --help as an ordinary argument and runs instead
+// of printing help, so it is not exempt. The API subcommand is left alone:
+// Find stops there because its operations are hydrated inside cli.Run, and
+// those parse their flags normally.
+func helpFlagReachesCommand(args []string) bool {
+	if cli.Root == nil || len(args) < 2 {
+		return true
+	}
+	command, _, err := cli.Root.Find(args[1:])
+	if err != nil || command == nil || command == findDCICommand() {
+		return true
+	}
+	return !command.DisableFlagParsing
 }
 
 // readAPIKeyFile reads at most apiKeyFileMaxBytes+1 bytes, so an oversized
@@ -112,6 +225,9 @@ func readAPIKeyFile(path string) (string, error) {
 	if len(data) > apiKeyFileMaxBytes {
 		return "", apiKeyFileError(path, fmt.Sprintf("is larger than %d KiB", apiKeyFileMaxBytes/1024))
 	}
+	// The cap above counts raw bytes, mark included. Strip at most one mark,
+	// and before trimming: TrimSpace does not treat U+FEFF as space.
+	data = bytes.TrimPrefix(data, utf8ByteOrderMark)
 	key := strings.TrimSpace(string(data))
 	if key == "" {
 		return "", apiKeyFileError(path, "is empty")

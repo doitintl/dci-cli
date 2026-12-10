@@ -33,7 +33,8 @@ Pending entry for the next release's New section:
   automation. Each command reads the file again, so a rotated key takes
   effect on the next command. `DCI_API_KEY` takes precedence. A missing,
   unreadable, empty, or oversized key file stops the command rather than
-  falling back to an existing sign-in.
+  falling back to an existing sign-in; help, `dci version`, and shell
+  completion still work.
 -->
 
 ## v2.9.0 — October 16, 2026

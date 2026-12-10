@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rest-sh/restish/cli"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -58,6 +61,170 @@ func TestResolveAPIKeyWithoutEitherVariable(t *testing.T) {
 	resolution := resolveAPIKey()
 	if resolution.configured() || resolution.key != "" || resolution.err != nil {
 		t.Fatalf("resolution = %+v, want nothing configured", resolution)
+	}
+}
+
+func TestResolveAPIKeyEmptyFileVariableIsUnset(t *testing.T) {
+	useAPIKeyTestEnv(t, "", "")
+	t.Setenv(apiKeyFileEnvName, "")
+	resolution := resolveAPIKey()
+	if resolution.configured() || resolution.key != "" || resolution.err != nil {
+		t.Fatalf("DCI_API_KEY_FILE= resolved to %+v, want nothing configured", resolution)
+	}
+}
+
+func TestResolveAPIKeyStripsOneLeadingByteOrderMark(t *testing.T) {
+	const bom = "\xef\xbb\xbf"
+	limit := apiKeyFileMaxBytes
+	for _, testCase := range []struct {
+		name       string
+		content    string
+		wantKey    string
+		wantReason string
+	}{
+		{name: "Windows editor file", content: bom + "fixture-key\r\n", wantKey: "fixture-key"},
+		{name: "mark then whitespace", content: bom + "  fixture-key \n", wantKey: "fixture-key"},
+		{name: "mark only", content: bom, wantReason: "is empty"},
+		{name: "mark and a newline only", content: bom + "\r\n", wantReason: "is empty"},
+		// One mark only: a second one stays part of the key.
+		{name: "two marks", content: bom + bom + "fixture-key\n", wantKey: "\ufefffixture-key"},
+		// Leading means the first bytes of the file, not after whitespace.
+		{name: "mark after whitespace", content: " " + bom + "fixture-key", wantKey: "\ufefffixture-key"},
+		// The raw byte cap counts the mark.
+		{name: "16 KiB including the mark", content: bom + strings.Repeat("a", limit-len(bom)), wantKey: strings.Repeat("a", limit-len(bom))},
+		{name: "over 16 KiB only because of the mark", content: bom + strings.Repeat("a", limit-len(bom)+1), wantReason: "is larger than 16 KiB"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			useAPIKeyTestEnv(t, "", writeAPIKeyTestFile(t, testCase.content))
+			resolution := resolveAPIKey()
+			if testCase.wantReason != "" {
+				if resolution.err == nil || !strings.Contains(resolution.err.Error(), testCase.wantReason) || resolution.key != "" {
+					t.Fatalf("resolution = key length %d, error %v; want %q", len(resolution.key), resolution.err, testCase.wantReason)
+				}
+				return
+			}
+			if resolution.err != nil || resolution.key != testCase.wantKey {
+				t.Fatalf("resolution error = %v, key = %q (length %d)", resolution.err, apiKeyTestPreview(resolution.key), len(resolution.key))
+			}
+		})
+	}
+}
+
+func apiKeyTestPreview(value string) string {
+	if len(value) > 32 {
+		return value[:32] + "..."
+	}
+	return value
+}
+
+func TestAPIKeyFailureExemption(t *testing.T) {
+	cases := []struct {
+		args []string
+		want apiKeyExemption
+		// pflagHelp, when set, cross-checks the scan against pflag: parsing
+		// the same words reports --help as set (true) or not (false).
+		pflagHelp *bool
+	}{
+		// Commands that never authenticate.
+		{args: []string{"dci", "help"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "help", "list-budgets"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "version"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "--version"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "--agent", "--version"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "--no-agent=true", "help"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "completion", "zsh"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "completion", "powershell"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "__complete", ""}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "__complete", "list-budgets", ""}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "__completeNoDesc", "list-budgets", ""}, want: apiKeyExemptCommand},
+
+		// Help flags with only plain words before them.
+		{args: []string{"dci", "--help"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "-h"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "--help-full"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "--agent", "--help"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "list-budgets", "--help"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "list-budgets", "-h"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "list-budgets", "--help-full"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "get-budget", "budget-0001", "--help"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "list-budgets", "--help", "--filter", "x"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+		{args: []string{"dci", "status", "--help"}, want: apiKeyExemptHelpFlag, pflagHelp: apiKeyTestBool(true)},
+
+		// Everything else fails on the key file.
+		{args: []string{"dci"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--agent"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "status"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "list-budgets"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "login"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "ai", "what changed"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "__refresh-names"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "__refresh-update-check"}, want: apiKeyNotExempt},
+		// A help-looking word that is an operand, not a command.
+		{args: []string{"dci", "list-budgets", "help"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "-v"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--version", "status"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--version=true"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "status", "--version"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--output", "json", "help"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--", "help"}, want: apiKeyNotExempt},
+		// The help token is a flag's value: pflag gives it to --filter / -o.
+		{args: []string{"dci", "list-budgets", "--filter", "--help"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		{args: []string{"dci", "list-budgets", "-o", "-h"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		// After the terminator it is an operand.
+		{args: []string{"dci", "list-budgets", "--", "--help"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		{args: []string{"dci", "--", "--help"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		// pflag would print help here, but without flag sets the scan cannot
+		// tell a value-taking flag from a boolean one: it fails closed.
+		{args: []string{"dci", "list-budgets", "--filter=x", "--help"}, want: apiKeyNotExempt},
+		{args: []string{"dci", "--agent", "list-budgets", "--max-results", "5", "-h"}, want: apiKeyNotExempt},
+		// A later explicit value turns help back off.
+		{args: []string{"dci", "list-budgets", "--help", "--help=false"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		{args: []string{"dci", "list-budgets", "--help", "-h=false"}, want: apiKeyNotExempt, pflagHelp: apiKeyTestBool(false)},
+		// Short flags after the help token fail closed too.
+		{args: []string{"dci", "list-budgets", "--help", "-o", "json"}, want: apiKeyNotExempt},
+	}
+	for _, testCase := range cases {
+		t.Run(strings.Join(testCase.args, " "), func(t *testing.T) {
+			if got := apiKeyFailureExemption(testCase.args); got != testCase.want {
+				t.Fatalf("apiKeyFailureExemption(%q) = %d, want %d", testCase.args, got, testCase.want)
+			}
+			if testCase.pflagHelp == nil {
+				return
+			}
+			flags := pflag.NewFlagSet("dci", pflag.ContinueOnError)
+			flags.String("filter", "", "")
+			flags.StringP("output", "o", "", "")
+			flags.BoolP("help", "h", false, "")
+			flags.Bool("agent", false, "")
+			flags.Bool("no-agent", false, "")
+			if err := flags.Parse(rewriteHelpFullFlag(testCase.args)[1:]); err != nil {
+				t.Fatalf("pflag: %v", err)
+			}
+			if help, _ := flags.GetBool("help"); help != *testCase.pflagHelp {
+				t.Fatalf("pflag help = %v, want %v: the scan disagrees with the parser", help, *testCase.pflagHelp)
+			}
+		})
+	}
+	helpFullRequested = false
+}
+
+func apiKeyTestBool(value bool) *bool { return &value }
+
+func TestCurrentAPIKeyKeepsFailedResolution(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dci-api-key")
+	useAPIKeyTestEnv(t, "", path)
+	resolution := resolveAPIKey()
+	if resolution.err == nil {
+		t.Fatal("a missing key file resolved without an error")
+	}
+	invocationAPIKey = &resolution
+	if err := os.WriteFile(path, []byte(apiKeyTestFileKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An exempt invocation keeps run()'s failed resolution: a key file that
+	// appears mid-invocation does not hand later consumers a key.
+	if apiKey := currentAPIKey(); apiKey.err == nil || apiKey.key != "" || authenticationToken() != "" {
+		t.Fatalf("currentAPIKey() = key length %d, error %v; want the memoized failure", len(apiKey.key), apiKey.err)
 	}
 }
 
@@ -259,6 +426,11 @@ func TestAPIKeyConsumersNeverFallBackToOAuthOnBrokenFile(t *testing.T) {
 	}
 	if hint := authFailureHint(401); !strings.Contains(hint, apiKeyFileEnvName) {
 		t.Fatalf("authFailureHint(401) = %q, want the key-file remedy, not dci login", hint)
+	}
+	// Completion on a cold name cache names the broken file instead of
+	// promising a background fetch (which completionPreflight never spawns).
+	if help := coldCacheActiveHelp(); !strings.Contains(help, apiKeyFileEnvName) || strings.HasPrefix(help, "Fetching") {
+		t.Fatalf("coldCacheActiveHelp() = %q", help)
 	}
 }
 
@@ -468,6 +640,32 @@ func TestAPIKeyFileCommandBehavior(t *testing.T) {
 		assertNoAPIKeyLeak(t, result)
 	})
 
+	t.Run("an empty DCI_API_KEY_FILE counts as unset", func(t *testing.T) {
+		home := newAPIKeyTestHome(t, true)
+		result := home.run(t, binary, []string{apiKeyFileEnvName + "="}, "status")
+		if result.code != exitSuccess {
+			t.Fatalf("exit %d\nstderr: %s", result.code, result.stderr)
+		}
+		for _, want := range []string{"Auth: OAuth (DoiT Console)", "Session: cached OAuth token"} {
+			if !strings.Contains(result.stdout, want) {
+				t.Fatalf("stdout lacks %q:\n%s", want, result.stdout)
+			}
+		}
+		if strings.Contains(result.stderr, apiKeyFileEnvName) {
+			t.Fatalf("an empty %s was treated as configured:\n%s", apiKeyFileEnvName, result.stderr)
+		}
+	})
+
+	t.Run("a key file with a Windows byte-order mark is used", func(t *testing.T) {
+		home := newAPIKeyTestHome(t, true)
+		file := writeAPIKeyTestFile(t, "\xef\xbb\xbf"+apiKeyTestFileKey+"\r\n")
+		result := home.run(t, binary, []string{apiKeyFileEnvName + "=" + file}, "status")
+		if result.code != exitSuccess || !strings.Contains(result.stdout, "Auth: API key (DCI_API_KEY_FILE)") {
+			t.Fatalf("exit %d\nstdout: %s\nstderr: %s", result.code, result.stdout, result.stderr)
+		}
+		assertNoAPIKeyLeak(t, result)
+	})
+
 	t.Run("DCI_API_KEY wins over a broken key file", func(t *testing.T) {
 		home := newAPIKeyTestHome(t, true)
 		result := home.run(t, binary, []string{
@@ -482,10 +680,10 @@ func TestAPIKeyFileCommandBehavior(t *testing.T) {
 
 	oversized := strings.Repeat("x", apiKeyFileMaxBytes+1)
 	brokenFiles := map[string]func(t *testing.T) string{
-		"blank path": func(t *testing.T) string { return "" },
-		"missing":    func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing") },
-		"empty":      func(t *testing.T) string { return writeAPIKeyTestFile(t, "\n") },
-		"oversized":  func(t *testing.T) string { return writeAPIKeyTestFile(t, oversized) },
+		"missing":   func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing") },
+		"empty":     func(t *testing.T) string { return writeAPIKeyTestFile(t, "\n") },
+		"oversized": func(t *testing.T) string { return writeAPIKeyTestFile(t, oversized) },
+		"BOM-only":  func(t *testing.T) string { return writeAPIKeyTestFile(t, "\xef\xbb\xbf\r\n") },
 	}
 	for name, brokenFile := range brokenFiles {
 		t.Run("a "+name+" key file fails status before any work", func(t *testing.T) {
@@ -592,4 +790,203 @@ func TestAPIKeyFileCommandBehavior(t *testing.T) {
 		assertNoAPIKeyLeak(t, login)
 		assertNoAPIKeyLeak(t, logout)
 	})
+}
+
+// TestAPIKeyFileExemptCommandsNeverUseOAuth is the regression fixture for the
+// invocations that run despite a broken DCI_API_KEY_FILE. Each home seeds a
+// usable OAuth session (access and refresh token) and an apis.json that
+// points the API base, both OAuth endpoints and the trusted CA at a local TLS
+// server, so a fallback to the session would arrive there as a request
+// carrying it (or as a refresh against /token). The spec cache starts cold.
+func TestAPIKeyFileExemptCommandsNeverUseOAuth(t *testing.T) {
+	binary := buildAPIKeyTestBinary(t)
+
+	type seenRequest struct{ method, path, authorization string }
+	var (
+		mu          sync.Mutex
+		connections int
+		seen        []seenRequest
+	)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		seen = append(seen, seenRequest{method: request.Method, path: request.URL.Path, authorization: request.Header.Get("Authorization")})
+		mu.Unlock()
+		http.NotFound(writer, request)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			mu.Lock()
+			connections++
+			mu.Unlock()
+		}
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	reset := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		connections = 0
+		seen = nil
+	}
+	snapshot := func() (int, []seenRequest) {
+		mu.Lock()
+		defer mu.Unlock()
+		return connections, append([]seenRequest(nil), seen...)
+	}
+
+	caPath := filepath.Join(t.TempDir(), "fixture-ca.pem")
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	apisConfig, err := json.MarshalIndent(map[string]any{
+		"$schema": "https://rest.sh/schemas/apis.json",
+		"dci": map[string]any{
+			"base": server.URL,
+			"profiles": map[string]any{
+				"default": map[string]any{
+					"auth": map[string]any{
+						"name": "oauth-authorization-code",
+						"params": map[string]any{
+							"authorize_url": server.URL + "/authorize",
+							"client_id":     "cli",
+							"token_url":     server.URL + "/token",
+						},
+					},
+				},
+			},
+			"tls": map[string]any{"ca_cert": caPath},
+		},
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const seededSession = `{"dci:default":{"token":"oauth-session-sentinel","type":"Bearer","expires":"2999-01-01T00:00:00Z","refresh":"oauth-refresh-sentinel"}}`
+	newHome := func(t *testing.T) apiKeyTestHome {
+		t.Helper()
+		home := newAPIKeyTestHome(t, false)
+		if err := os.WriteFile(filepath.Join(home.cacheDir, "cache.json"), []byte(seededSession), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(home.configDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home.configDir(), "apis.json"), apisConfig, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return home
+	}
+	env := []string{apiKeyFileEnvName + "=" + filepath.Join(t.TempDir(), "missing-key-file")}
+	const keyFileFailure = apiKeyFileEnvName + " is set but the file"
+
+	checkSessionUntouched := func(t *testing.T, home apiKeyTestHome) {
+		t.Helper()
+		cache, err := os.ReadFile(filepath.Join(home.cacheDir, "cache.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"oauth-session-sentinel", "oauth-refresh-sentinel"} {
+			if !strings.Contains(string(cache), want) {
+				t.Fatalf("the seeded OAuth session changed:\n%s", cache)
+			}
+		}
+	}
+
+	// Completion and version stay local. Help may fetch a public spec,
+	// but neither can attach credentials.
+	for _, testCase := range []struct {
+		args        []string
+		wantSuccess bool
+		publicSpec  bool
+	}{
+		{args: []string{"--help"}, wantSuccess: true, publicSpec: true},
+		{args: []string{"-h"}, wantSuccess: true, publicSpec: true},
+		{args: []string{"--help-full"}, wantSuccess: true, publicSpec: true},
+		{args: []string{"help"}, wantSuccess: true, publicSpec: true},
+		{args: []string{"help", "list-budgets"}, publicSpec: true},
+		{args: []string{"status", "--help"}, wantSuccess: true},
+		{args: []string{"version"}, wantSuccess: true},
+		{args: []string{"--version"}, wantSuccess: true},
+		{args: []string{"completion", "zsh"}, wantSuccess: true},
+		{args: []string{"completion", "bash"}, wantSuccess: true},
+		{args: []string{"__complete", ""}, wantSuccess: true},
+		{args: []string{"__complete", "list-budgets", ""}, wantSuccess: true},
+		{args: []string{"__completeNoDesc", "list-budgets", ""}, wantSuccess: true},
+		{args: []string{"__complete", "get-budget", ""}, wantSuccess: true},
+	} {
+		t.Run("dci "+strings.Join(testCase.args, " "), func(t *testing.T) {
+			home := newHome(t)
+			reset()
+			result := home.run(t, binary, env, testCase.args...)
+			if result.code == exitAuthentication || strings.Contains(result.stderr, keyFileFailure) {
+				t.Fatalf("failed on the key file: exit %d\nstderr: %s", result.code, result.stderr)
+			}
+			if testCase.wantSuccess && result.code != exitSuccess {
+				t.Fatalf("exit %d, want %d\nstderr: %s", result.code, exitSuccess, result.stderr)
+			}
+			count, requests := snapshot()
+			if !testCase.publicSpec && count != 0 {
+				t.Fatalf("%d connection(s) to the fixture server, requests %+v", count, requests)
+			}
+			for _, request := range requests {
+				if request.authorization != "" || request.method != http.MethodGet || request.path != "/openapi.yaml" {
+					t.Fatalf("unexpected request from help: %+v", request)
+				}
+			}
+			assertNoAPIKeyLeak(t, result, "oauth-refresh-sentinel")
+			checkSessionUntouched(t, home)
+		})
+	}
+
+	// API help may fetch the public description, but never with credentials,
+	// and never falls back to restish's authenticated load.
+	for _, args := range [][]string{
+		{"list-budgets", "--help"},
+		{"list-budgets", "-h"},
+		{"get-budget", "budget-0001", "--help"},
+	} {
+		t.Run("dci "+strings.Join(args, " "), func(t *testing.T) {
+			home := newHome(t)
+			reset()
+			result := home.run(t, binary, env, args...)
+			if result.code == exitAuthentication || strings.Contains(result.stderr, keyFileFailure) {
+				t.Fatalf("failed on the key file: exit %d\nstderr: %s", result.code, result.stderr)
+			}
+			_, requests := snapshot()
+			for _, request := range requests {
+				if request.authorization != "" || request.path == "/token" || request.path == "/authorize" {
+					t.Fatalf("credential-bearing request %+v (all: %+v)", request, requests)
+				}
+			}
+			assertNoAPIKeyLeak(t, result, "oauth-refresh-sentinel")
+			checkSessionUntouched(t, home)
+		})
+	}
+
+	// Everything else, including help-looking flag values, operands after
+	// `--` and the detached name refresh, fails before any request.
+	for _, args := range [][]string{
+		{"status"},
+		{"list-budgets"},
+		{"list-budgets", "--filter", "--help"},
+		{"list-budgets", "-o", "-h"},
+		{"list-budgets", "--", "--help"},
+		{"__refresh-names"},
+	} {
+		t.Run("dci "+strings.Join(args, " ")+" still fails", func(t *testing.T) {
+			home := newHome(t)
+			reset()
+			result := home.run(t, binary, env, args...)
+			if result.code != exitAuthentication || !strings.Contains(result.stderr, keyFileFailure) {
+				t.Fatalf("exit %d, want %d with the key-file error\nstdout: %s\nstderr: %s", result.code, exitAuthentication, result.stdout, result.stderr)
+			}
+			if result.stdout != "" {
+				t.Fatalf("printed despite the broken key file:\n%s", result.stdout)
+			}
+			if count, requests := snapshot(); count != 0 {
+				t.Fatalf("%d connection(s) to the fixture server, requests %+v", count, requests)
+			}
+			assertNoAPIKeyLeak(t, result, "oauth-refresh-sentinel")
+			checkSessionUntouched(t, home)
+		})
+	}
 }
