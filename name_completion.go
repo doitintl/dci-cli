@@ -248,7 +248,7 @@ func printCompletionGuardNotice() {
 // session non-interactively via the stored refresh token.
 func coldCacheActiveHelp() string {
 	const fetching = "Fetching resource names in the background; press Tab again in a few seconds"
-	if os.Getenv(apiKeyEnvName) != "" {
+	if currentAPIKey().configured() {
 		return fetching
 	}
 	if cli.Cache == nil || cli.Cache.GetString("dci:default.token") == "" {

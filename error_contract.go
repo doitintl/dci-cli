@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 
@@ -223,10 +222,19 @@ func structuredErrorForStatus(status int, message string, headers map[string]str
 }
 
 func authenticationFailureHint() string {
-	if strings.TrimSpace(os.Getenv(apiKeyEnvName)) != "" {
-		return fmt.Sprintf("Check %s: the token may be malformed, expired, or revoked", apiKeyEnvName)
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		return fmt.Sprintf("Check %s: the token may be malformed, expired, or revoked", apiKeyHintSubject(apiKey))
 	}
 	return loginHint()
+}
+
+// apiKeyHintSubject names where the rejected key came from: the variable
+// itself, or the file DCI_API_KEY_FILE points to.
+func apiKeyHintSubject(apiKey apiKeyResolution) string {
+	if apiKey.source == apiKeyFileEnvName {
+		return "the token in the file " + apiKeyFileEnvName + " points to"
+	}
+	return apiKey.source
 }
 
 // loginHint names a non-default API base alongside the login remedy: a 401
@@ -308,8 +316,8 @@ func authFailureHint(status int) string {
 		}
 		return hint
 	}
-	if os.Getenv("DCI_API_KEY") != "" {
-		return "Check DCI_API_KEY: the token may be malformed, expired, or revoked (new tokens can take up to a minute to activate)"
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		return fmt.Sprintf("Check %s: the token may be malformed, expired, or revoked (new tokens can take up to a minute to activate)", apiKeyHintSubject(apiKey))
 	}
 	return loginHint()
 }

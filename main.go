@@ -683,6 +683,7 @@ func run() (exitCode int) {
 	nonJSONErrorResponse = false
 	cachedDCIConfigDir = ""
 	realDCIDirOverrides = nil
+	invocationAPIKey = nil
 	resetErrorContractState()
 	resetDestructiveContractState()
 	resetPathValidationState()
@@ -719,6 +720,18 @@ func run() (exitCode int) {
 	}()
 
 	configDir := dciConfigDir()
+
+	// Resolve the API key once, before any other work: an unusable
+	// DCI_API_KEY_FILE fails every command here rather than letting any of
+	// them fall back to the OAuth session (api_key.go). The memo keeps every
+	// consumer in this invocation on the same answer.
+	apiKey := resolveAPIKey()
+	if apiKey.err != nil {
+		return reportExecutionError(apiKey.err, 0, configDir)
+	}
+	invocationAPIKey = &apiKey
+	defer func() { invocationAPIKey = nil }()
+
 	configured, err := ensureConfig(configDir)
 	if err != nil {
 		return reportExecutionError(fmt.Errorf("failed to initialize config: %w", err), 0, configDir)
@@ -1877,8 +1890,11 @@ func registerStatusCommands(configDir string) {
 		}
 		fmt.Fprintf(os.Stdout, "Auth: %s\n", authSource())
 		session := cachedOAuthSession()
+		apiKey := currentAPIKey()
 		switch {
-		case os.Getenv("DCI_API_KEY") != "":
+		case apiKey.source == apiKeyFileEnvName:
+			_, _ = fmt.Fprintln(os.Stdout, "Session: API key read from DCI_API_KEY_FILE (verify identity and permissions with: dci validate)")
+		case apiKey.configured():
 			_, _ = fmt.Fprintln(os.Stdout, "Session: API key set (verify identity and permissions with: dci validate)")
 		case !session.present:
 			_, _ = fmt.Fprintln(os.Stdout, "Session: not authenticated (run: dci login, or set DCI_API_KEY)")
@@ -1931,14 +1947,14 @@ func registerVersionCommand() {
 	})
 }
 
-// applyAPIKeyAuth injects DCI_API_KEY into restish's auth cache as a Bearer
-// token. Restish's OAuth TokenHandler checks the cache before triggering a
-// browser flow, so pre-populating it bypasses interactive login. We use
-// cli.Cache (an exported *viper.Viper) because restish does not export its
-// config internals (the configs map and apis viper instance are private).
+// applyAPIKeyAuth preserves the existing DCI_API_KEY cache path. A file
+// credential is applied by authorizationCodeHandler instead: spec and help
+// refreshes write the restish cache, so putting the mounted secret there
+// would create a second on-disk copy and could defeat rotation.
 func applyAPIKeyAuth() {
-	apiKey := os.Getenv(apiKeyEnvName)
-	if apiKey == "" {
+	resolution := currentAPIKey()
+	apiKey := resolution.key
+	if resolution.source != apiKeyEnvName || apiKey == "" {
 		return
 	}
 
@@ -1951,8 +1967,8 @@ func applyAPIKeyAuth() {
 }
 
 func authSource() string {
-	if os.Getenv(apiKeyEnvName) != "" {
-		return "API key (DCI_API_KEY)"
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		return "API key (" + apiKey.source + ")"
 	}
 	return "OAuth (DoiT Console)"
 }
@@ -2024,6 +2040,9 @@ type dciTokenClaims struct {
 }
 
 func cachedTokenClaims() (dciTokenClaims, bool) {
+	if fileKey := currentAPIKey(); fileKey.source == apiKeyFileEnvName {
+		return parseTokenClaims(fileKey.key)
+	}
 	if cli.Cache == nil {
 		return dciTokenClaims{}, false
 	}
@@ -2068,8 +2087,8 @@ func registerAuthCommands(configDir string) {
 		Long:    "Opens a browser window to sign in via the DoiT Console. Credentials are cached locally for subsequent commands.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if os.Getenv(apiKeyEnvName) != "" {
-				return fmt.Errorf("login is not needed when DCI_API_KEY is set")
+			if apiKey := currentAPIKey(); apiKey.configured() {
+				return fmt.Errorf("login is not needed when %s is set", apiKey.source)
 			}
 			// Only the login command offers click-to-run on the success page:
 			// other commands that happen to trigger the browser flow must not
@@ -2113,8 +2132,8 @@ func registerAuthCommands(configDir string) {
 		Long:  "Removes cached OAuth tokens. You will need to sign in again on the next API call.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if os.Getenv(apiKeyEnvName) != "" {
-				return fmt.Errorf("logout has no effect when DCI_API_KEY is set; unset the environment variable instead")
+			if apiKey := currentAPIKey(); apiKey.configured() {
+				return fmt.Errorf("logout has no effect when %s is set; unset the environment variable instead", apiKey.source)
 			}
 			profile := viper.GetString("rsh-profile")
 			key := "dci:" + profile
