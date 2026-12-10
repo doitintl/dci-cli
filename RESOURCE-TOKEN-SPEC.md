@@ -1,8 +1,8 @@
 # Design spec: `dci auth token`, short-lived bearer tokens for DCI-protected resources
 
 Status: **draft for CLI owner review**, not implemented. Written 2026-12-07,
-updated 2026-12-10 with the CLI owners' decisions on Q1 to Q6 (§15); Q7
-(macOS signing) is still open. Two phases. **Phase 1** ships once the CLI
+updated 2026-12-10 with the CLI owners' decisions on Q1 to Q6 (§15) and
+the proposed answer to Q7: use the existing DCI CLI release process. Two phases. **Phase 1** ships once the CLI
 owners approve the spec and auth-service has deployed doiteng/omni#74691
 plus two small additions (§10.1). **Phase 2** is a long-term target that
 waits on decisions only core-services can make (§10.2); it is not approved.
@@ -1030,7 +1030,7 @@ and metadata, and its client configuration snippets (§3.5).
 
 For the CLI owners. Q1 to Q6 were decided in the CLI owner review on
 2026-12-10 ([PR comment](https://github.com/doitintl/dci-cli/pull/219#issuecomment-7590512370));
-Q7 is still open.
+Q7 has a proposed answer for this review.
 
 1. **`dci auth` as a group. Resolved: `dci auth token`.** `auth` becomes its
    own command; with no subcommand it behaves exactly like `dci login`.
@@ -1057,9 +1057,11 @@ Q7 is still open.
    variable or flag. The issuer comes from `apis.json` in `dciConfigDir()`,
    never from `DCI_API_BASE_URL`, which `dci auth token` ignores. (§3.1,
    §7.3, §8.1, §12 R2)
-7. **macOS signing (open).** `dci` ships unsigned through Homebrew and
-   `install.sh`. Was notarization in #216 a customer requirement that `dci`
-   must now meet, or a consequence of shipping a separate binary?
+7. **macOS signing (proposed: no change).** Use the standard DCI CLI
+   release process without a separate Apple signing or notarization step.
+   The signed and notarized disk image in #216 was for its standalone
+   helper. Only revisit this if a customer or managed-device requirement
+   applies to the standard CLI release.
 
 For auth-service (phase 1): the generic client ID in P1, `dci-cli` or `cli`.
 
