@@ -156,8 +156,10 @@ func tokenCustomerID() string {
 }
 
 func authenticationToken() string {
-	if token := os.Getenv("DCI_API_KEY"); token != "" {
-		return token
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		// Empty for an unusable DCI_API_KEY_FILE: never the cached OAuth
+		// token in its place (api_key.go).
+		return apiKey.key
 	}
 	if cli.Cache == nil {
 		return ""

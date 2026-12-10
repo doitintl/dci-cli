@@ -684,6 +684,13 @@ func (h *authorizationCodeHandler) Parameters() []cli.AuthParam {
 // OnRequest gets run before the request goes out on the wire.
 func (h *authorizationCodeHandler) OnRequest(request *http.Request, key string, params map[string]string) error {
 	if request.Header.Get("Authorization") == "" {
+		if apiKey := currentAPIKey(); apiKey.source == apiKeyFileEnvName {
+			if apiKey.err != nil {
+				return apiKey.err
+			}
+			request.Header.Set("Authorization", "Bearer "+apiKey.key)
+			return nil
+		}
 		endpointParams := url.Values{}
 		for k, v := range params {
 			if k == "client_id" || k == "client_secret" || k == "scopes" || k == "authorize_url" || k == "token_url" || k == "redirect_url" {
