@@ -208,7 +208,10 @@ func completionPreflight(args []string) (handled bool, exitCode int) {
 		return false, 0
 	}
 	cache, state := readNameCache(dciConfigDir(), activeCustomerContext(), time.Now())
-	if state != nameCacheFresh {
+	// An unusable DCI_API_KEY_FILE has no key to refresh with (and the child
+	// would fail on it in run() anyway); never leave it to find another
+	// identity.
+	if state != nameCacheFresh && currentAPIKey().err == nil {
 		spawnNameCacheRefresh()
 	}
 	entries := []nameCacheEntry{}
@@ -248,7 +251,10 @@ func printCompletionGuardNotice() {
 // session non-interactively via the stored refresh token.
 func coldCacheActiveHelp() string {
 	const fetching = "Fetching resource names in the background; press Tab again in a few seconds"
-	if os.Getenv(apiKeyEnvName) != "" {
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		if apiKey.err != nil {
+			return "DCI_API_KEY_FILE can't be used; fix the file it points to, then press Tab again"
+		}
 		return fetching
 	}
 	if cli.Cache == nil || cli.Cache.GetString("dci:default.token") == "" {

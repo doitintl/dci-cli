@@ -369,6 +369,15 @@ dci list-budgets --output json
 
 When `DCI_API_KEY` is set, the CLI skips the browser-based login and authenticates using the API key directly. Run `dci status` to verify the active auth method.
 
+If your API key lives in a file, such as a secret mounted by your CI system or container platform, point `DCI_API_KEY_FILE` at it instead:
+
+```bash
+export DCI_API_KEY_FILE=/run/secrets/dci-api-key
+dci list-budgets --output json
+```
+
+`dci` reads the file on every command, so a rotated key takes effect on the next command without restarting anything. Leading and trailing whitespace is ignored, as is the byte-order mark some Windows editors add, and the file can be at most 16 KiB. If `DCI_API_KEY` is also set, it wins and the file isn't read. An empty `DCI_API_KEY_FILE=` counts as unset. If the file can't be read, is empty, or is too large, every command except help, `dci version` and shell completion stops with an error naming `DCI_API_KEY_FILE` (exit code 10). Nothing falls back to your browser login, including those three.
+
 ## Configuration
 
 Configuration is stored in your OS user config directory:

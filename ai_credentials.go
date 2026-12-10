@@ -242,9 +242,9 @@ func aiProvidedEndpoint() (string, error) {
 	return parsed.String(), nil
 }
 
-// fetchAIProvidedToken calls the vend endpoint with the same cached bearer
-// every other CLI call uses (dci login and DCI_API_KEY both land in the
-// restish cache slot — see applyAPIKeyOverride, main.go). Error strings are
+// fetchAIProvidedToken calls the vend endpoint with the same bearer every
+// other CLI call uses. The key-file path never writes to the OAuth cache.
+// Error strings are
 // user-facing and self-contained: they flow verbatim through the session's
 // error event, so each names its fix and deliberately avoids the raw
 // status-code vocabulary aiFriendlyAPIError rewrites (ai_tui.go).
@@ -254,7 +254,9 @@ func fetchAIProvidedToken(ctx context.Context) (aiVendedToken, error) {
 		return aiVendedToken{}, err
 	}
 	bearer := ""
-	if cli.Cache != nil {
+	if fileKey := currentAPIKey(); fileKey.source == apiKeyFileEnvName {
+		bearer = fileKey.key
+	} else if cli.Cache != nil {
 		bearer = strings.TrimSpace(cli.Cache.GetString("dci:default.token"))
 	}
 	if bearer == "" {
