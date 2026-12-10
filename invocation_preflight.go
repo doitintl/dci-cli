@@ -276,7 +276,8 @@ func editDistance(left, right string) int {
 func credentialsAvailableForInvocation() bool {
 	if apiKey := currentAPIKey(); apiKey.configured() {
 		// An unusable DCI_API_KEY_FILE never counts the OAuth session as a
-		// fallback (api_key.go); run() has already failed on it.
+		// fallback (api_key.go). Only help, version and completion get this
+		// far with one; every other command failed in run().
 		return apiKey.key != ""
 	}
 	return cachedOAuthSession().usable()

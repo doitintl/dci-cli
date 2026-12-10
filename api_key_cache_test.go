@@ -39,3 +39,15 @@ func TestAPIKeyFileAppliesWithoutReplacingCachedOAuth(t *testing.T) {
 		t.Fatal("the key file changed the persistent OAuth cache state")
 	}
 }
+
+func TestAPIKeyFailureDoesNotExemptCancelledHelp(t *testing.T) {
+	for _, args := range [][]string{
+		{"dci", "status", "--help", "--help=false"},
+		{"dci", "status", "-h", "-h=false"},
+		{"dci", "status", "--", "--help"},
+	} {
+		if got := apiKeyFailureExemption(args); got != apiKeyNotExempt {
+			t.Errorf("%v was exempted despite not being an unambiguous help invocation", args)
+		}
+	}
+}
