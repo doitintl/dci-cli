@@ -490,12 +490,13 @@ The command surface does not change; client configurations keep working.
 The CLI keeps configuring non-interactive identities the way it does now,
 and adds a file form for rotation without restarting the client:
 
-- `DCI_API_KEY`: unchanged; wins over everything. When it is set, the CLI
-  does not open `DCI_API_KEY_FILE` at all.
-- `DCI_API_KEY_FILE` (new, CLI-wide, approved as Q3): a file holding the
-  same token, read on every invocation and trimmed, honored by every
-  command, not only by `auth token`. This replaces #216's
-  `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
+- `DCI_API_KEY`: unchanged; a nonempty value wins and the CLI does not open
+  `DCI_API_KEY_FILE`.
+- `DCI_API_KEY_FILE` (new, CLI-wide, approved as Q3): a path to a file
+  holding the same token. An empty path value is treated as unset. Read a
+  configured file once per invocation with a 16 KiB raw-byte limit, remove
+  one leading UTF-8 byte-order mark if present, then trim whitespace. This
+  replaces #216's `DCI_FLEX_SERVICE_ACCOUNT_TOKEN_FILE`.
 
 One resolver returns the key and the variable it came from, and every place
 that reads `DCI_API_KEY` today calls it instead of `os.Getenv`:
@@ -506,16 +507,16 @@ hints in `error_contract.go`. Diagnostics name the variable that supplied
 the key, so a file-only setup is never mistaken for an OAuth login.
 
 **An unusable key file is an error, never a fallback.** If
-`DCI_API_KEY_FILE` is set (and `DCI_API_KEY` is not) but the file cannot be
-read, is empty after trimming, or is larger than 16 KiB, every command
-fails before sending any request, with exit 10 and one stderr line that
-names `DCI_API_KEY_FILE` and the reason (for example "DCI_API_KEY_FILE is
-set but its file is empty; fix the file or unset DCI_API_KEY_FILE"). The
-message never includes file contents. The CLI never silently falls back to
-the OAuth session or any other identity, so a broken rotation cannot turn a
-service-account job into a call as whoever last ran `dci login` on that
-machine. `dci login` (and bare `dci auth`) and `dci logout` refuse with a
-key file set, as they do today with `DCI_API_KEY`.
+`DCI_API_KEY_FILE` names a file that cannot be read, is empty after
+normalization, or is larger than 16 KiB, commands other than help, version,
+and shell completion fail before any request with exit 10 and a diagnostic
+naming the variable and reason. Diagnostics never contain file contents.
+Help, version and completion (including the shell's hidden completion
+commands) stay usable, but retain the failed credential resolution and
+cannot use cached OAuth or any other identity. A failed key-file rotation
+must not make a service-account invocation run as whoever last signed in.
+`dci login` (and bare `dci auth`) and `dci logout` refuse with a nonempty
+key-file path configured, as they do with `DCI_API_KEY`.
 
 **Shipped first, on its own (§12 R0).** `DCI_API_KEY_FILE` is
 user-visible and works without `auth token`, so it lands as a separate PR
@@ -864,10 +865,12 @@ First, independent of `auth token`:
    separate PR before any `auth token` code: the resolver and its call
    sites, the unusable-file error and the no-fallback rule (§6), tests for
    precedence (`DCI_API_KEY` wins and the file is not opened), each failure
-   (unreadable, empty after trimming, over 16 KiB) at more than one call
-   site, rotation between two invocations, and diagnostics naming the
-   variable. A `feat:` commit, a CHANGELOG entry and a README mention. It
-   needs no server change.
+   (unreadable, empty after normalization, over 16 KiB) at more than one
+   call site, a blank path variable, a UTF-8 BOM, rotation across
+   invocations, and diagnostics naming the variable. Test that help,
+   version and completion still run with an invalid path, and that
+   completion does not pick up a cached OAuth identity. A `feat:` commit,
+   a CHANGELOG entry and a README mention. It needs no server change.
 
 Phase 1:
 
@@ -1043,9 +1046,11 @@ Q7 has a proposed answer for this review.
    resource, and `--login` is still needed in phase 2 for resources that
    stay on the phase 1 flow (§3.1, §5.3, §13.2).
 3. **`DCI_API_KEY_FILE` scope. Resolved: CLI-wide**, through the single
-   resolver; `DCI_API_KEY` wins; an unusable file fails every command and
-   never falls back to another identity. It ships first as its own PR with
-   a `feat:` commit, a CHANGELOG entry and a README mention. (§6, §12 R0)
+   resolver; `DCI_API_KEY` wins. The [follow-up review on #221](https://github.com/doitintl/dci-cli/pull/221#pullrequestreview-6284262165)
+   clarified that a blank path value is unset, a leading UTF-8 BOM is
+   accepted, and help, version and completion remain usable with an
+   unusable file without falling back to OAuth. It ships first as its
+   own PR with a `feat:` commit, CHANGELOG and README. (§6, §12 R0)
 4. **Gating. Resolved: hidden and server-gated, no env flag.** `Hidden:
    true` on `token` only; the `auth` group is visible. `token` is also left
    out of `command_search.go` and `skills/dci-cli/`, with a test that it is
