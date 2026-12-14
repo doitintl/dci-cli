@@ -26,16 +26,22 @@ latest version, run `dci update`, or see
 [install and update](https://help.doit.com/docs/cli#download-and-install) in
 the CLI guide.
 
-<!--
-Pending entry for the next release's New section:
+## v2.9.1 — December 14, 2026
 
-- Set `DCI_API_KEY_FILE` to the path of a file holding the API key for your
-  automation. Each command reads the file again, so a rotated key takes
-  effect on the next command. `DCI_API_KEY` takes precedence. A missing,
-  unreadable, empty, or oversized key file stops the command rather than
-  falling back to an existing sign-in; help, `dci version`, and shell
-  completion still work.
--->
+### New
+
+- Set `DCI_API_KEY_FILE` to the path of a file holding your API key, such
+  as a secret mounted by your CI system or container platform. Each command
+  reads the file again, so a rotated key takes effect on the next command.
+  `DCI_API_KEY` takes precedence. A missing, unreadable, empty, or oversized
+  key file stops the command rather than falling back to an existing
+  sign-in; help, `dci version`, and shell completion still work. See
+  [Authentication](https://help.doit.com/docs/cli#authentication).
+
+### Improved
+
+- The `dci create-budget --help` examples now include `scopes`, which the
+  API requires when creating a budget.
 
 ## v2.9.0 — October 16, 2026
 
