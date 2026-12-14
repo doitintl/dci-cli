@@ -1,0 +1,17 @@
+command: list-datahub-invoice-imports
+
+examples:
+  - description: Your PDF invoice imports, newest first, including those started from the DoiT console.
+    command: "dci list-datahub-invoice-imports"
+  - description: Imports that need review, with the reason.
+    command: >-
+      dci list-datahub-invoice-imports --all --output json
+      | jq -r '.invoiceImports[] | select(.status == "needsReview") | [.id, .errorCode] | @tsv'
+  - description: Every page as JSON, for scripts.
+    command: "dci list-datahub-invoice-imports --all --output json"
+
+notes: |
+  Each item has the same shape as `dci get-datahub-invoice-import`. A page holds at most 50
+  imports (`--max-results`, default 25).
+
+related: [get-datahub-invoice-import, create-datahub-invoice-import, list-datahub-datasets]

@@ -1,0 +1,63 @@
+command: create-customer-subscription
+
+examples:
+  - description: Email a report every week at 08:00 New York time, with a PDF attached.
+    command: 'dci create-customer-subscription --idempotency-key "$(uuidgen)" < subscription.json'
+    output: |
+      # subscription.json
+      {"recipients": {"emails": ["finops@example.com"], "slackChannels": []},
+       "subscriptions": [{"type": "report-subscription", "source": {"id": "<report-id>"},
+         "schedule": {"timeZone": "America/New_York", "startDate": "2027-01-04T00:00:00-05:00",
+                      "time": "2027-01-04T08:00:00-05:00", "frequency": "Weekly"},
+         "attachments": ["pdf"]}]}
+  - description: Post a dashboard to a Slack channel every day.
+    command: >-
+      dci create-customer-subscription recipients{emails: [], slackChannels: [<slack-channel-id>]},
+      subscriptions: [{type: dashboard-subscription, source.id: <dashboard-id>,
+      schedule{timeZone: Europe/London, startDate: "2027-01-04T00:00:00Z", time: "2027-01-04T09:00:00Z",
+      frequency: Daily}}] --idempotency-key "$(uuidgen)"
+  - description: Check the request server-side first; nothing is created and the CLI supplies a throwaway idempotency key.
+    command: "dci create-customer-subscription --dry-run < subscription.json"
+  - description: A commitment delivered every two weeks (`Custom` needs an amount and a unit).
+    command: 'dci create-customer-subscription --idempotency-key "$(uuidgen)" < subscription.json'
+    output: |
+      # subscription.json
+      {"recipients": {"emails": ["finops@example.com"], "slackChannels": []},
+       "subscriptions": [{"type": "commitment-manager", "source": {"id": "<commitment-id>"},
+         "schedule": {"timeZone": "UTC", "startDate": "2027-01-04T00:00:00Z",
+                      "time": "2027-01-04T07:00:00Z", "frequency": "Custom",
+                      "customPeriodAmount": 2, "customPeriodUnit": "Week"}}]}
+
+notes: |
+  Creates one subscription record holding one to three schedules, each of a different `type`:
+  `dashboard-subscription`, `report-subscription`, or `commitment-manager`. Alerts and budgets
+  cannot be created here. `recipients` needs both `emails` and `slackChannels`, with at least
+  one entry between them; emails must be users or pending invites on the organization's approved
+  domains, and Slack channels must already be connected.
+
+  Each schedule needs `type`, `source.id` (a report from `dci list-reports`, a commitment from
+  `dci list-commitments`, or a dashboard ID), and `schedule` with `timeZone`, `startDate`, `time`,
+  and `frequency`. The start day is the calendar date of `startDate` in `timeZone`; only the hour
+  and minute of `time` are used. `customPeriodAmount` and `customPeriodUnit` are required with
+  `frequency: Custom` and rejected otherwise. `attachments` and `pdfSettings` apply to report
+  subscriptions only. The first delivery can take up to an hour.
+
+  The caller needs Manage Settings or the permission for every type sent. The API requires an
+  `Idempotency-Key` on every real call.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true` and returns the would-be
+  subscription with null `id` and `etag`, writing nothing.
+  :::
+
+related:
+  [
+    list-customer-subscriptions,
+    get-customer-subscription,
+    update-customer-subscription,
+    delete-customer-subscription,
+    list-reports,
+    list-commitments,
+  ]
+
+keywords: [schedule report, email report, dashboard subscription, slack report, recurring delivery]

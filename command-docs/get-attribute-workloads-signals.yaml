@@ -1,0 +1,23 @@
+command: get-attribute-workloads-signals
+
+examples:
+  - description: The workloads that need attention now (cost spikes, new workloads, network cost growth).
+    command: "dci get-attribute-workloads-signals"
+  - description: The spike list with each entry's dollar change, as JSON.
+    command: "dci get-attribute-workloads-signals --output json | jq '.spike[] | {name, type, dollarChange}'"
+  - description: The exact window and rules the lists were built with.
+    command: "dci get-attribute-workloads-signals --output json | jq '{window, thresholds}'"
+
+notes: |
+  :::info Fixed windows
+  The lists use fixed UTC windows (today minus 8 days to today minus 2 days,
+  against the 7 days before), not a date range. To read the matching workloads
+  over your own range, pass `--signal spike`, `new` or `network` to
+  `dci query-attribute-workloads-table`, `query-attribute-workloads-stats` or
+  `query-attribute-workloads-over-time`. Without a paid Attribute plan, all
+  three lists use network cost.
+  :::
+
+related: [query-attribute-workloads-table, query-attribute-workloads-stats, query-attribute-workloads-over-time]
+
+keywords: [kubernetes, k8s, spike, what changed, needs attention, new workloads]

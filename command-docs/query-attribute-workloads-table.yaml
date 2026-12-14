@@ -1,0 +1,46 @@
+command: query-attribute-workloads-table
+
+arguments:
+  dimension: >-
+    What one row stands for: `workload` (one workload on one cluster; only these
+    rows carry the `workloadId` the per-workload commands take), `workloadName`,
+    `workloadType`, `namespace`, `platform` (one cluster), `accountId`,
+    `resource`, `resourceType`, `costDescription`, or `platformCloudProvider`.
+
+examples:
+  - description: The ten most expensive namespaces in November, with the change against October.
+    command: "dci query-attribute-workloads-table namespace --from 2026-11-01 --to 2026-11-30 filterConditions.and: []"
+  - description: The top 20 workloads of one namespace, with the workloadId each per-workload command needs.
+    command: >-
+      dci query-attribute-workloads-table workload --from 2026-11-01 --to 2026-11-30 --limit 20
+      filterConditions.and: [{var: {field: namespace}, operator: in, values: [checkout]}]
+      --output json | jq -r '.workloads[] | [.workloadId, .name, .cost] | @tsv'
+  - description: The namespaces that grew the most in dollars, second page of 10.
+    command: >-
+      dci query-attribute-workloads-table namespace --from 2026-11-01 --to 2026-11-30
+      --sort '{"field":"dollarChange","order":"desc"}' --offset 10 filterConditions.and: []
+  - description: Only the workloads on the current cost-spike list, with daily cost per row.
+    command: >-
+      dci query-attribute-workloads-table workload --from 2026-11-01 --to 2026-11-30
+      --signal spike --granularity day filterConditions.and: []
+
+notes: |
+  :::tip Filters and paging
+  `filterConditions` is required: send `filterConditions.and: []` for no filter.
+  Each condition has `var.field`, an `operator` (`in`, `not_in`, `contains`,
+  `not_contains`, `exists`, `not_exists`) and `values`; get exact values from
+  `dci list-attribute-workloads-filter-values`. Page with `--limit` and
+  `--offset`; `dci query-attribute-workloads-stats` gives the total row count.
+  Without a paid Attribute plan, only network cost for the last 60 days is shown.
+  :::
+
+related:
+  [
+    query-attribute-workloads-stats,
+    query-attribute-workloads-over-time,
+    list-attribute-workloads-filter-values,
+    get-attribute-workloads-signals,
+    query-attribute-workload-resources-table,
+  ]
+
+keywords: [kubernetes, k8s, namespace cost, pod, cluster cost, top workloads]

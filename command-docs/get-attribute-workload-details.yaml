@@ -1,0 +1,17 @@
+command: get-attribute-workload-details
+
+examples:
+  - description: Show which workload a workloadId names (name, type, namespace, cluster, account).
+    command: "dci get-attribute-workload-details workloadId: <workload-id>"
+  - description: The same as JSON, for scripts.
+    command: "dci get-attribute-workload-details workloadId: <workload-id> --output json"
+
+notes: |
+  :::info Where workloadId comes from
+  A `workloadId` comes from a `workload` row of
+  `dci query-attribute-workloads-table`. This command reads no cost data and
+  takes no date range; an ID that does not decode returns 404.
+  :::
+
+related:
+  [query-attribute-workloads-table, query-attribute-workload-resources-table, query-attribute-workload-resources-stats]

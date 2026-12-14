@@ -1,0 +1,34 @@
+command: list-attribute-workloads-filter-values
+
+arguments:
+  field: >-
+    The filter field to list values for, the same name a `filterConditions`
+    condition uses in `var.field`: `name`, `type`, `namespace`, `platform_name`,
+    `platform_type`, `platform_region`, `accountId`, `platformCloudProvider`,
+    `resourceName`, `resourceType`, `resourceRegion`, `resourceAccountId`,
+    `resourceAccountName`, `resourceCloudProvider`, or `costDescription`.
+
+examples:
+  - description: The namespaces that had workload cost in November.
+    command: "dci list-attribute-workloads-filter-values namespace --from 2026-11-01 --to 2026-11-30 --limit 100"
+  - description: Cluster names that contain a word.
+    command: "dci list-attribute-workloads-filter-values platform_name --from 2026-11-01 --to 2026-11-30 --limit 100 --search prod"
+  - description: The next page, passing back the previous response's nextCursor.
+    command: >-
+      dci list-attribute-workloads-filter-values resourceType --from 2026-11-01 --to 2026-11-30 --limit 100
+      --after <next-cursor>
+
+notes: |
+  :::tip Paging
+  `--limit` (1 to 1000) is required. When the response has `nextCursor`, pass it
+  as `--after` for the next page; no `nextCursor` means the last page. Only the
+  date range narrows the list, not other filters.
+  :::
+
+related:
+  [
+    query-attribute-workloads-table,
+    query-attribute-workloads-stats,
+    list-attribute-workloads-cloud-providers,
+    list-attribute-workloads-resource-tag-keys,
+  ]

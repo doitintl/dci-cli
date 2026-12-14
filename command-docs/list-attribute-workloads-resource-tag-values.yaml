@@ -1,0 +1,23 @@
+command: list-attribute-workloads-resource-tag-values
+
+arguments:
+  field: The tag source. Only `resourceTags` (tags of the billed cloud resources) is supported.
+
+examples:
+  - description: The values of the team tag on cloud resources in November.
+    command: "dci list-attribute-workloads-resource-tag-values resourceTags --tag-key team --from 2026-11-01 --to 2026-11-30 --limit 100"
+  - description: The values of one key that contain a word.
+    command: >-
+      dci list-attribute-workloads-resource-tag-values resourceTags --tag-key env --from 2026-11-01 --to 2026-11-30
+      --limit 100 --search prod
+
+notes: |
+  :::info For information only
+  Pass `--tag-key` exactly as `dci list-attribute-workloads-resource-tag-keys`
+  returns it. Page with `--after` and the response's `nextCursor`. Tags cannot be
+  used in `filterConditions` yet.
+  :::
+
+related: [list-attribute-workloads-resource-tag-keys, list-attribute-workloads-filter-values]
+
+keywords: [labels, tags]

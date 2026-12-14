@@ -1,0 +1,22 @@
+command: list-attribute-attribution-set-versions
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: The saved rule versions of one attribution, newest first.
+    command: "dci list-attribute-attribution-set-versions <attribution-set-id>"
+  - description: Version number, save time and state of each version.
+    command: >-
+      dci list-attribute-attribution-set-versions <attribution-set-id> --output json
+      | jq -r '.versions[] | [.version, .createdAt, .rule.state] | @tsv'
+  - description: The next page of a long history; pass the response's `nextCursor` as `--after`.
+    command: "dci list-attribute-attribution-set-versions <attribution-set-id> --limit 20 --after <next-cursor>"
+
+notes: |
+  Drafts are included; discarded versions are not. Use it to see how an attribution's rules
+  changed over time. The API pages with its own cursor (`--limit` 1 to 200, default 100, then
+  `nextCursor` back as `--after`); `--all` does not follow it. Requires an Attribute plan.
+
+related: [get-attribute-attribution-set, list-attribute-attribution-sets]

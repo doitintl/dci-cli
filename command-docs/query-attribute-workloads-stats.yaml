@@ -1,0 +1,37 @@
+command: query-attribute-workloads-stats
+
+arguments:
+  dimension: >-
+    What `dimensionRowCount` counts: `workload`, `workloadName`, `workloadType`,
+    `namespace`, `platform` (clusters), `accountId`, `resource`, `resourceType`,
+    `costDescription`, or `platformCloudProvider`. It equals the row count of
+    `dci query-attribute-workloads-table` for the same request.
+
+examples:
+  - description: Total workload cost in November, how many namespaces it spans, and the change against October.
+    command: "dci query-attribute-workloads-stats namespace --from 2026-11-01 --to 2026-11-30 filterConditions.and: []"
+  - description: Totals for the workloads of one cluster.
+    command: >-
+      dci query-attribute-workloads-stats workload --from 2026-11-01 --to 2026-11-30
+      filterConditions.and: [{var: {field: platform_name}, operator: in, values: [prod-eu-1]}]
+  - description: Total cost of the workloads on the new-workloads list.
+    command: "dci query-attribute-workloads-stats workload --from 2026-11-01 --to 2026-11-30 --signal new filterConditions.and: []"
+
+notes: |
+  :::tip Totals, not rows
+  The response carries `totalCost`, `count` (workloads), `dimensionRowCount` and
+  `change` (percent against the previous period of the same length). Use
+  `dimensionRowCount` to plan `--limit` and `--offset` pages of
+  `dci query-attribute-workloads-table`. `filterConditions` is required; send
+  `filterConditions.and: []` for no filter.
+  :::
+
+related:
+  [
+    query-attribute-workloads-table,
+    query-attribute-workloads-over-time,
+    list-attribute-workloads-filter-values,
+    get-attribute-workloads-cost-data-status,
+  ]
+
+keywords: [kubernetes, k8s, total workload cost, cluster cost]

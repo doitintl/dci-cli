@@ -1,0 +1,40 @@
+command: update-user-notification
+
+arguments:
+  user-id: >-
+    User ID as shown by `dci list-users`. The user must belong to the current customer.
+  id: >-
+    Notification config ID as shown by `dci list-user-notifications <user-id>`.
+
+examples:
+  - description: Only notify for critical cost anomalies, passing the etag from `dci get-user-notification`.
+    command: >-
+      dci update-user-notification <user-id> <notification-id> settings.costAnomalies.minSeverity: critical
+      --if-match <etag> --idempotency-key "$(uuidgen)"
+  - description: Preview a rename server-side; the response shows the config as it would look and nothing changes.
+    command: 'dci update-user-notification <user-id> <notification-id> name: "Billing alerts" --if-match <etag> --dry-run'
+  - description: Unsubscribe one type with a JSON null, read from a file.
+    command: >-
+      dci update-user-notification <user-id> <notification-id> --if-match <etag>
+      --idempotency-key "$(uuidgen)" < patch.json
+    output: |
+      # patch.json
+      {"settings": {"weeklyDigest": null}}
+
+notes: |
+  The body is a JSON Merge Patch: omitted fields stay unchanged, nested objects are merged, and
+  arrays such as `allocations.ids` are replaced. `null` on a settings property unsubscribes that
+  type; nulling the last remaining type returns `422`. The optional cost-anomaly `repeat` is
+  cleared with `null`.
+
+  Requires the `usersManager` (Users Manager) permission. Every type still subscribed after the
+  merge, except `costAnomalies`, is re-checked against the target user's permissions, even on a
+  rename; a missing one returns `403`. The API requires `If-Match` with the current etag (the
+  `etag` field of `dci get-user-notification`) and an `Idempotency-Key`.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true` and runs the same checks as a real
+  update. When you omit `--idempotency-key` under `--dry-run`, the CLI generates a throwaway one.
+  :::
+
+related: [get-user-notification, list-user-notifications, create-user-notification, delete-user-notification]

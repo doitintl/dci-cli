@@ -1,0 +1,17 @@
+command: get-attribute-workloads-cost-data-status
+
+examples:
+  - description: Check whether any Kubernetes workload cost data has arrived yet.
+    command: "dci get-attribute-workloads-cost-data-status"
+  - description: The answer as true or false, for scripts.
+    command: "dci get-attribute-workloads-cost-data-status --output json | jq .hasWorkloadData"
+
+notes: |
+  :::tip Empty results
+  Run this when other workload commands come back empty: `false` means there is
+  no workload data at all yet (for example, the Attribute sensor is not
+  installed or its first data has not arrived), not an empty date range or
+  filter.
+  :::
+
+related: [query-attribute-workloads-stats, query-attribute-workloads-table, get-attribute-workloads-signals]

@@ -1,0 +1,30 @@
+command: list-customer-notifications
+
+examples:
+  - description: Every organization notification config, oldest first.
+    command: "dci list-customer-notifications"
+  - description: Names and IDs only, to pick the one to change.
+    command: "dci list-customer-notifications --fields id,name --output json"
+  - description: Everything as JSON, including destinations, settings, and each config's etag.
+    command: "dci list-customer-notifications --output json"
+
+notes: |
+  Returns every organization-wide notification config at once; the list is not paginated. Items
+  are ordered by creation time, oldest first. Requires the `settings` (Manage settings)
+  permission; without it the API returns `403`.
+
+  Only configs built from the public notification types are listed. Dashboard, report, and
+  commitment subscriptions are listed by `dci list-customer-subscriptions`, and personal
+  notifications by `dci list-user-notifications`.
+
+related:
+  [
+    get-customer-notification,
+    create-customer-notification,
+    update-customer-notification,
+    delete-customer-notification,
+    list-user-notifications,
+    list-customer-subscriptions,
+  ]
+
+keywords: [organization alerts, notification settings, email notifications, slack notifications]

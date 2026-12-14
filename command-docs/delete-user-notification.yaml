@@ -1,0 +1,27 @@
+command: delete-user-notification
+
+arguments:
+  user-id: >-
+    User ID as shown by `dci list-users`. The user must belong to the current customer.
+  id: >-
+    Notification config ID as shown by `dci list-user-notifications <user-id>`.
+
+examples:
+  - description: Check the deletion server-side without performing it (the CLI supplies a throwaway idempotency key).
+    command: "dci delete-user-notification <user-id> <notification-id> --if-match <etag> --dry-run"
+  - description: Delete without a prompt, for scripts and CI (interactive terminals ask first).
+    command: >-
+      dci delete-user-notification <user-id> <notification-id> --if-match <etag>
+      --idempotency-key "$(uuidgen)" --yes
+    output: Exit code 0 and no output; `dci list-user-notifications <user-id>` no longer lists it.
+
+notes: |
+  :::caution Permanent
+  The personal notification config is removed. Requires the `usersManager` (Users Manager)
+  permission. An ID that no longer exists returns `404`.
+  :::
+
+  The API requires `If-Match` with the current etag (the `etag` field of
+  `dci get-user-notification`) and an `Idempotency-Key`.
+
+related: [get-user-notification, list-user-notifications, create-user-notification, update-user-notification]

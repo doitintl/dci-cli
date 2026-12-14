@@ -1,0 +1,21 @@
+command: list-custom-metrics
+
+examples:
+  - description: Your custom metrics, most recently updated first.
+    command: "dci list-custom-metrics"
+  - description: Metrics owned by one person, sorted by name.
+    command: "dci list-custom-metrics --filter owner:finops@example.com --sort-by name --sort-order asc"
+  - description: Metrics whose name contains a word (ANDs with --filter).
+    command: 'dci list-custom-metrics --name-contains "per ride"'
+  - description: Every page as JSON, for scripts.
+    command: "dci list-custom-metrics --all --output json"
+
+notes: |
+  Preset metrics are not listed, only the ones your organization created. `--filter` accepts
+  `name` (exact, case-sensitive) and `owner` (email); any other key returns `400`. Use
+  `--name-contains` for a substring match. Requires the calculated metrics entitlement and a
+  metrics read permission.
+
+related: [get-custom-metric, create-custom-metric, update-custom-metric, delete-custom-metric, list-extended-metrics]
+
+keywords: [calculated metric, formula, unit cost, cost per]

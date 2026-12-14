@@ -1,0 +1,12 @@
+command: count-attribute-attribution-sets
+
+examples:
+  - description: How many Attribution Center attributions your organization has.
+    command: "dci count-attribute-attribution-sets"
+  - description: Just the number, for scripts.
+    command: "dci count-attribute-attribution-sets --output json | jq .count"
+
+notes: |
+  Drafts count; deleted attributions do not. Requires an Attribute plan.
+
+related: [list-attribute-attribution-sets, get-attribute-attribution-set]

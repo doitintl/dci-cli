@@ -1,0 +1,23 @@
+command: list-attribute-workloads-cloud-providers
+
+examples:
+  - description: The clouds that billed workload resources in November.
+    command: "dci list-attribute-workloads-cloud-providers --from 2026-11-01 --to 2026-11-30 --limit 50 filterConditions.and: []"
+  - description: The clouds behind one workload, for example before asking for hourly data.
+    command: >-
+      dci list-attribute-workloads-cloud-providers --from 2026-11-01 --to 2026-11-30 --limit 50
+      workloadId: <workload-id>, filterConditions.and: []
+  - description: The clouds that billed one namespace's resources.
+    command: >-
+      dci list-attribute-workloads-cloud-providers --from 2026-11-01 --to 2026-11-30 --limit 50
+      filterConditions.and: [{var: {field: namespace}, operator: in, values: [checkout]}]
+
+notes: |
+  :::info Resource cloud, not cluster cloud
+  This lists the cloud that billed each resource (`resourceCloudProvider`). For
+  the cloud the clusters run on, use
+  `dci list-attribute-workloads-filter-values platformCloudProvider`. `--limit`
+  (1 to 1000) and `filterConditions` are required. Azure data is daily only.
+  :::
+
+related: [list-attribute-workloads-filter-values, query-attribute-workloads-over-time, query-attribute-workloads-table]

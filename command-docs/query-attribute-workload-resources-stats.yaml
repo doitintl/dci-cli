@@ -1,0 +1,26 @@
+command: query-attribute-workload-resources-stats
+
+examples:
+  - description: One workload's total cost in November, how many resources it used, and the change against October.
+    command: >-
+      dci query-attribute-workload-resources-stats --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id>, filterConditions.and: []
+  - description: The same totals, limited to resources billed by AWS.
+    command: >-
+      dci query-attribute-workload-resources-stats --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id>, filterConditions.and: [{var: {field: resourceCloudProvider}, operator: in, values: [AWS]}]
+
+notes: |
+  :::info Where workloadId comes from
+  Get `workloadId` from a `workload` row of `dci query-attribute-workloads-table`.
+  `dimensionRowCount` is the row count of
+  `dci query-attribute-workload-resources-table` for the same request.
+  :::
+
+related:
+  [
+    query-attribute-workload-resources-table,
+    query-attribute-workload-resources-over-time,
+    get-attribute-workload-details,
+    query-attribute-workloads-table,
+  ]

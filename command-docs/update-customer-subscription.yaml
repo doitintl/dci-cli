@@ -1,0 +1,47 @@
+command: update-customer-subscription
+
+arguments:
+  id: >-
+    Subscription ID as shown by `dci list-customer-subscriptions`. Alert and budget IDs work too,
+    for replacing their recipient lists.
+
+examples:
+  - description: Replace the email recipients (the list you send is the whole new list), passing the etag from `dci get-customer-subscription`.
+    command: >-
+      dci update-customer-subscription <subscription-id>
+      recipients.emails: [finops@example.com, platform@example.com]
+      --if-match <etag> --idempotency-key "$(uuidgen)"
+  - description: Preview removing the Slack channels server-side; the response shows the result and nothing changes.
+    command: "dci update-customer-subscription <subscription-id> recipients.slackChannels: [] --if-match <etag> --dry-run"
+  - description: Replace the schedule set from a file (types left out of the array are removed).
+    command: 'dci update-customer-subscription <subscription-id> --if-match <etag> --idempotency-key "$(uuidgen)" < patch.json'
+    output: |
+      # patch.json
+      {"subscriptions": [{"type": "report-subscription", "source": {"id": "<report-id>"},
+         "schedule": {"timeZone": "America/New_York", "startDate": "2027-01-04T00:00:00-05:00",
+                      "time": "2027-01-04T08:00:00-05:00", "frequency": "Monthly"},
+         "attachments": ["pdf", "csv"]}]}
+
+notes: |
+  Only `recipients.emails`, `recipients.slackChannels`, and (on a dashboard, report, or
+  commitment subscription) `subscriptions` can be changed; the body must carry at least one of
+  `recipients` or `subscriptions`, and `null` is rejected. A recipient array replaces that list,
+  and leaving both lists empty returns `409`.
+
+  `subscriptions` is the desired set: a type that is new is added, a type left out is removed,
+  and a type in both is updated. Each scheduled entry needs `type`, `source`, and a full
+  `schedule`. On an alert or a budget only the recipients can change.
+
+  A caller who cannot edit every schedule on the record may only remove their own email. The API
+  requires `If-Match` with the current etag (the `etag` field of `dci get-customer-subscription`)
+  and an `Idempotency-Key`; `--dry-run` sends the API's `dryRun=true` and writes nothing.
+
+related:
+  [
+    get-customer-subscription,
+    list-customer-subscriptions,
+    create-customer-subscription,
+    delete-customer-subscription,
+    update-alert,
+    update-budget,
+  ]

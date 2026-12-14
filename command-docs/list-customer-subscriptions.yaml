@@ -1,0 +1,31 @@
+command: list-customer-subscriptions
+
+examples:
+  - description: The dashboard, report, commitment, alert, and budget subscriptions you can see.
+    command: "dci list-customer-subscriptions"
+  - description: Who receives each subscription, as JSON.
+    command: "dci list-customer-subscriptions --all --output json | jq '.items[] | {id, name, recipients}'"
+  - description: Every page as JSON, for scripts.
+    command: "dci list-customer-subscriptions --all --output json"
+
+notes: |
+  One item is one subscription record: its dashboard, report, and commitment schedules are
+  nested under `subscriptions` and share one `recipients` list. Alerts and budgets appear as
+  their own items so you can see who receives them; manage them with `dci update-alert` and
+  `dci update-budget`. Draft budgets are omitted, and alerts appear only with the Governance
+  Alerts entitlement.
+
+  Manage Settings users see every subscription. Others see the ones they created (with the
+  permission for that type), whose source they own, edit, or view, or that they receive by
+  email. Nested schedules the caller cannot see are left out of `subscriptions`.
+
+related:
+  [
+    get-customer-subscription,
+    create-customer-subscription,
+    update-customer-subscription,
+    delete-customer-subscription,
+    list-customer-notifications,
+  ]
+
+keywords: [scheduled report, dashboard email, report delivery, recipients, schedule]

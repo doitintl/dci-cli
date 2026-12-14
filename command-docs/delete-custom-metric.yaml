@@ -1,0 +1,25 @@
+command: delete-custom-metric
+
+arguments:
+  id: >-
+    Custom metric ID as shown by `dci list-custom-metrics`.
+
+examples:
+  - description: Check the deletion server-side without performing it (the CLI supplies a throwaway idempotency key).
+    command: "dci delete-custom-metric <metric-id> --if-match <etag> --dry-run"
+  - description: Delete without a prompt, for scripts and CI (interactive terminals ask first).
+    command: 'dci delete-custom-metric <metric-id> --if-match <etag> --idempotency-key "$(uuidgen)" --yes'
+    output: Exit code 0 and no output; `dci get-custom-metric <metric-id>` then returns `404`.
+
+notes: |
+  :::caution Permanent
+  Deletion cannot be undone, and only the metric's owner can delete it. A metric that a
+  report, an alert or an allocation split uses returns `409`; the error details name each
+  user, so remove the metric from them first.
+  :::
+
+  The API requires `If-Match` with the current etag (the `etag` field of
+  `dci get-custom-metric`) and an `Idempotency-Key`. A retry with the same key returns the first
+  success; a new request for a metric that is already gone returns `404`.
+
+related: [get-custom-metric, list-custom-metrics, create-custom-metric, update-custom-metric]

@@ -1,0 +1,42 @@
+command: update-customer-notification
+
+arguments:
+  id: >-
+    Notification config ID as shown by `dci list-customer-notifications`.
+
+examples:
+  - description: Raise the cost-anomaly threshold to critical only, passing the etag from `dci get-customer-notification`.
+    command: >-
+      dci update-customer-notification <notification-id> settings.costAnomalies.minSeverity: critical
+      --if-match <etag> --idempotency-key "$(uuidgen)"
+  - description: Replace the destinations (all three arrays are the full new lists).
+    command: >-
+      dci update-customer-notification <notification-id>
+      destinations{emails: [finops@example.com, platform@example.com], slackChannels: [], teamsChannels: []}
+      --if-match <etag> --idempotency-key "$(uuidgen)"
+  - description: Preview a rename server-side; the response shows the config as it would look and nothing changes.
+    command: 'dci update-customer-notification <notification-id> name: "Billing alerts" --if-match <etag> --dry-run'
+  - description: Unsubscribe one type with a JSON null, read from a file.
+    command: 'dci update-customer-notification <notification-id> --if-match <etag> --idempotency-key "$(uuidgen)" < patch.json'
+    output: |
+      # patch.json
+      {"settings": {"creditUtilization": null}}
+
+notes: |
+  The body is a JSON Merge Patch: omitted fields stay unchanged and nested objects are merged.
+  `destinations`, when sent, replaces the whole object, so send all three arrays. Arrays such as
+  `allocations.ids` are replaced, not appended to. `null` on a settings property unsubscribes
+  that type, and nulling the last remaining type returns `422`. The optional cost-anomaly
+  `repeat` is cleared with `null`; `minSeverity`, `minExcessCost`, and `allocations` cannot be
+  cleared.
+
+  Requires the `settings` (Manage settings) permission. The API requires `If-Match` with the
+  current etag (the `etag` field of `dci get-customer-notification`) and an `Idempotency-Key`.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true` and runs the same checks as a real
+  update. When you omit `--idempotency-key` under `--dry-run`, the CLI generates a throwaway one.
+  :::
+
+related:
+  [get-customer-notification, list-customer-notifications, create-customer-notification, delete-customer-notification]
