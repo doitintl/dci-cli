@@ -1,0 +1,23 @@
+command: get-customer-subscription
+
+arguments:
+  id: >-
+    Subscription ID as shown by `dci list-customer-subscriptions`. Alert and budget IDs work too:
+    the response then shows who receives that alert or budget, without a `schedule`. A missing or
+    hidden subscription returns `404`.
+
+examples:
+  - description: Show one subscription, its schedules, and its recipients.
+    command: "dci get-customer-subscription <subscription-id>"
+  - description: The full record as JSON, for scripts or as the starting point of an update.
+    command: "dci get-customer-subscription <subscription-id> --output json"
+  - description: Read the current etag, which update and delete require as `--if-match`.
+    command: "dci get-customer-subscription <subscription-id> --output json | jq -r .etag"
+
+related:
+  [
+    list-customer-subscriptions,
+    update-customer-subscription,
+    delete-customer-subscription,
+    create-customer-subscription,
+  ]

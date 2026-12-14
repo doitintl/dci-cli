@@ -1,0 +1,29 @@
+command: delete-customer-subscription
+
+arguments:
+  id: >-
+    Subscription ID as shown by `dci list-customer-subscriptions`. Alerts and budgets cannot be
+    deleted here (`409`); use `dci delete-alert` or `dci delete-budget`.
+
+examples:
+  - description: Check the deletion server-side without performing it (the CLI supplies a throwaway idempotency key).
+    command: "dci delete-customer-subscription <subscription-id> --if-match <etag> --dry-run"
+  - description: Delete without a prompt, for scripts and CI (interactive terminals ask first).
+    command: >-
+      dci delete-customer-subscription <subscription-id> --if-match <etag>
+      --idempotency-key "$(uuidgen)" --yes
+    output: Exit code 0 and no output; `dci get-customer-subscription <subscription-id>` then returns `404`.
+
+notes: |
+  :::caution Permanent
+  Deletes the subscription record and every dashboard, report, and commitment schedule on it.
+  Deleting an ID that is already gone also succeeds, so retries are safe.
+  :::
+
+  Allowed for Manage Settings users, the creator (with the permission for each type), and an
+  owner or editor of the source; viewers and recipients cannot delete. The API requires
+  `If-Match` with the current etag (the `etag` field of `dci get-customer-subscription`) and an
+  `Idempotency-Key`.
+
+related:
+  [get-customer-subscription, list-customer-subscriptions, create-customer-subscription, update-customer-subscription]

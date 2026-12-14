@@ -1,0 +1,22 @@
+command: list-extended-metrics
+
+examples:
+  - description: Every extended metric available to your organization, sorted by label.
+    command: "dci list-extended-metrics"
+  - description: Only the keys a custom metric variable accepts.
+    command: "dci list-extended-metrics --filter dataSource:billing,billing-datahub"
+  - description: Your DataHub metrics only.
+    command: "dci list-extended-metrics --filter dataSource:billing-datahub"
+  - description: Every page as JSON, for scripts.
+    command: "dci list-extended-metrics --all --output json"
+
+notes: |
+  Use an item's `key` as the metric value, `metric: {type: extended, value: <key>}`, in a
+  report, an alert or a custom metric variable. Where a key is accepted depends on its
+  `dataSource`: a custom metric variable takes `billing` and `billing-datahub` keys, and a
+  report or alert takes the keys of its own data source. A key appears once per data source.
+  `--filter` accepts only `dataSource`.
+
+related: [create-custom-metric, list-custom-metrics, list-datahub-datasets]
+
+keywords: [datahub metric, genai metric, metric key]

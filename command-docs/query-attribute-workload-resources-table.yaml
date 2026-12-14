@@ -1,0 +1,35 @@
+command: query-attribute-workload-resources-table
+
+examples:
+  - description: The cloud resources behind one workload's cost in November, most expensive first.
+    command: >-
+      dci query-attribute-workload-resources-table --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id>, filterConditions.and: []
+  - description: The resources where this workload carries the largest share of the cost.
+    command: >-
+      dci query-attribute-workload-resources-table --from 2026-11-01 --to 2026-11-30
+      --sort '{"field":"accountability","order":"desc"}' --limit 25
+      workloadId: <workload-id>, filterConditions.and: []
+  - description: Only the workload's storage resources, as JSON.
+    command: >-
+      dci query-attribute-workload-resources-table --from 2026-11-01 --to 2026-11-30 --output json
+      workloadId: <workload-id>, filterConditions.and: [{var: {field: resourceType}, operator: contains, values: [Storage]}]
+
+notes: |
+  :::info Where workloadId comes from
+  Get `workloadId` from a `workload` row of `dci query-attribute-workloads-table`.
+  Each row's `accountability` is the workload's percent of the resource's total
+  cost. Both `workloadId` and `filterConditions` are required; send
+  `filterConditions.and: []` for no filter. Page with `--limit` and `--offset`.
+  :::
+
+related:
+  [
+    query-attribute-workload-resources-stats,
+    query-attribute-workload-resources-over-time,
+    get-attribute-workload-details,
+    list-attribute-workload-non-network-resource-types,
+    query-attribute-workloads-table,
+  ]
+
+keywords: [kubernetes, k8s, workload resources, cost driver]

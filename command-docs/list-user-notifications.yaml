@@ -1,0 +1,31 @@
+command: list-user-notifications
+
+arguments:
+  user-id: >-
+    User ID as shown by `dci list-users` (invited users included; `dci list-users --email` finds
+    one by address). The user must belong to the current customer.
+
+examples:
+  - description: One user's personal notification configs, oldest first.
+    command: "dci list-user-notifications <user-id>"
+  - description: Names and IDs only, to pick the one to change.
+    command: "dci list-user-notifications <user-id> --fields id,name --output json"
+  - description: Everything as JSON, including settings and each config's etag.
+    command: "dci list-user-notifications <user-id> --output json"
+
+notes: |
+  Returns every personal notification config of the user at once; the list is not paginated.
+  The only destination of a personal config is the user's own email. Requires the
+  `usersManager` (Users Manager) permission.
+
+related:
+  [
+    get-user-notification,
+    create-user-notification,
+    update-user-notification,
+    delete-user-notification,
+    list-users,
+    list-customer-notifications,
+  ]
+
+keywords: [personal alerts, my notifications, user notification settings]

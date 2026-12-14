@@ -1,0 +1,28 @@
+command: get-customer-notification
+
+arguments:
+  id: >-
+    Notification config ID as shown by `dci list-customer-notifications`. An ID that is not a
+    public organization config for this tenant returns `404`.
+
+examples:
+  - description: Show one organization notification config.
+    command: "dci get-customer-notification <notification-id>"
+  - description: The full record as JSON, for scripts or as the starting point of an update.
+    command: "dci get-customer-notification <notification-id> --output json"
+  - description: Read the current etag, which update and delete require as `--if-match`.
+    command: "dci get-customer-notification <notification-id> --output json | jq -r .etag"
+
+notes: |
+  Requires the `settings` (Manage settings) permission. The response carries `destinations`
+  (always all three arrays: `emails`, `slackChannels`, `teamsChannels`), the subscribed
+  `settings`, and the `etag` to pass to `dci update-customer-notification` and
+  `dci delete-customer-notification`.
+
+related:
+  [
+    list-customer-notifications,
+    update-customer-notification,
+    delete-customer-notification,
+    create-customer-notification,
+  ]

@@ -1,0 +1,48 @@
+command: create-datahub-invoice-import
+
+examples:
+  - description: Upload a PDF invoice into an existing DataHub dataset, with the body built from the file.
+    command: "dci create-datahub-invoice-import < import.json"
+    output: |
+      # Build import.json from the PDF (the bytes go in standard base64):
+      base64 < invoice.pdf | tr -d '\n' > invoice.b64
+      jq -n --rawfile b64 invoice.b64 \
+        '{fileName: "invoice-INV-1042.pdf", contentBase64: $b64, dataset: "Example Vendor"}' > import.json
+  - description: Import into a new dataset, one record per line on the invoice date, and capture the import ID.
+    command: "dci create-datahub-invoice-import --output json < import.json | jq -r .id"
+    output: |
+      # import.json
+      {"fileName": "invoice-INV-1042.pdf", "contentBase64": "<base64 of the PDF>",
+       "newDatasetName": "Example Vendor", "costDating": "invoiceDate"}
+  - description: Replace an earlier import of the same invoice (allowed 90 minutes after it).
+    command: "dci create-datahub-invoice-import < import.json"
+    output: |
+      # import.json
+      {"fileName": "invoice-INV-1042.pdf", "contentBase64": "<base64 of the PDF>",
+       "dataset": "Example Vendor", "force": true}
+
+notes: |
+  The call returns `202` with an import `id` and `status: processing` straight away; there is
+  no confirm step. Poll `dci get-datahub-invoice-import <import-id>` until `status` is no longer
+  `processing`, which usually takes under a minute. The PDF must be at most 4.5 MB
+  (4,718,592 bytes) and 20 pages.
+
+  `dataset` imports into an existing dataset and `newDatasetName` creates one; send at most one.
+  With neither, the suggested existing dataset is used, else a dataset named after the vendor.
+  `costDating` is `daily` (one record per line per day of the service period) or `invoiceDate`;
+  when omitted, `daily` is used if the invoice states a billing period.
+
+  :::caution Automatic checks only
+  No person reviews an API import. When the lines do not add up to the total, a value was read
+  with low confidence, or no exchange rate exists, nothing is written and the import ends as
+  `needsReview`; a DataHub Admin can fix and import it from the Invoice imports list in the
+  DoiT console. Re-uploading the identical file returns `409 duplicate_invoice` unless `force`
+  is `true`.
+  :::
+
+  Requires the DataHub Admin permission and a DataHub entitlement. At most 50 invoices per
+  customer per day are accepted.
+
+related: [get-datahub-invoice-import, list-datahub-invoice-imports, list-datahub-datasets, get-datahub-dataset]
+
+keywords: [pdf invoice, upload invoice, vendor invoice, third-party cost]

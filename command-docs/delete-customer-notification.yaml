@@ -1,0 +1,25 @@
+command: delete-customer-notification
+
+arguments:
+  id: >-
+    Notification config ID as shown by `dci list-customer-notifications`.
+
+examples:
+  - description: Check the deletion server-side without performing it (the CLI supplies a throwaway idempotency key).
+    command: "dci delete-customer-notification <notification-id> --if-match <etag> --dry-run"
+  - description: Delete without a prompt, for scripts and CI (interactive terminals ask first).
+    command: 'dci delete-customer-notification <notification-id> --if-match <etag> --idempotency-key "$(uuidgen)" --yes'
+    output: Exit code 0 and no output; `dci get-customer-notification <notification-id>` then returns `404`.
+
+notes: |
+  :::caution Permanent
+  The whole organization notification config is removed and its recipients stop receiving
+  those notifications. Requires the `settings` (Manage settings) permission. An ID that no
+  longer exists returns `404`.
+  :::
+
+  The API requires `If-Match` with the current etag (the `etag` field of
+  `dci get-customer-notification`) and an `Idempotency-Key`.
+
+related:
+  [get-customer-notification, list-customer-notifications, create-customer-notification, update-customer-notification]

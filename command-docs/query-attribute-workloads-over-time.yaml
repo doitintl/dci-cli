@@ -1,0 +1,38 @@
+command: query-attribute-workloads-over-time
+
+arguments:
+  dimension: >-
+    What one series stands for: `workload`, `workloadName`, `workloadType`,
+    `namespace`, `platform` (one cluster), `accountId`, `resource`,
+    `resourceType`, `costDescription`, or `platformCloudProvider`.
+
+examples:
+  - description: Daily cost of the top 5 namespaces in November, plus one Others series for the rest.
+    command: "dci query-attribute-workloads-over-time namespace --from 2026-11-01 --to 2026-11-30 --limit 5 filterConditions.and: []"
+  - description: Weekly cost per cluster over the quarter.
+    command: >-
+      dci query-attribute-workloads-over-time platform --from 2026-09-01 --to 2026-11-30
+      --granularity week filterConditions.and: []
+  - description: Hourly cost of the workloads in one namespace over three days.
+    command: >-
+      dci query-attribute-workloads-over-time workload --from 2026-11-24 --to 2026-11-26 --granularity hour
+      filterConditions.and: [{var: {field: namespace}, operator: in, values: [checkout]}]
+
+notes: |
+  :::tip Granularity
+  `--granularity` defaults to `day`. Keep `hour` to ranges of a few days; Azure
+  data has one point per day even with `hour`
+  (`dci list-attribute-workloads-cloud-providers` shows which clouds a selection
+  spans). `filterConditions` is required; send `filterConditions.and: []` for
+  no filter.
+  :::
+
+related:
+  [
+    query-attribute-workloads-table,
+    query-attribute-workloads-stats,
+    list-attribute-workloads-cloud-providers,
+    query-attribute-workload-resources-over-time,
+  ]
+
+keywords: [kubernetes, k8s, trend, chart, daily workload cost]

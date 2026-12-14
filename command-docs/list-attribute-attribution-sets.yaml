@@ -1,0 +1,35 @@
+command: list-attribute-attribution-sets
+
+examples:
+  - description: Your Attribution Center attributions, sorted by name.
+    command: "dci list-attribute-attribution-sets"
+  - description: Only the published ones, as ID and name pairs.
+    command: >-
+      dci list-attribute-attribution-sets --output json
+      | jq -r '.sets[] | select(.rule.state == "etl-ready") | [.attributionSetId, .name] | @tsv'
+  - description: Page through a long list, 50 at a time; pass the response's `nextCursor` as `--after`.
+    command: "dci list-attribute-attribution-sets --limit 50 --after <next-cursor>"
+
+notes: |
+  Each attribution carries its latest rule version in `rule`: `rule.state` is `etl-ready` for
+  a published attribution and `ui-draft` for a draft. `activeRuleId` is the newest published
+  version, or null when the attribution was never published. Deleted attributions are not
+  listed.
+
+  For an attribution's cost, run a Cloud Analytics report with `dataSource: attribution` and
+  the dimension `attribution_tier_1` whose id is the `attributionSetId` with `-` replaced by
+  `_`. Only published attributions with data have cost.
+
+  The API pages with its own cursor: up to `--limit` items (1 to 200, default 100), then send
+  `nextCursor` back as `--after`. No `nextCursor` means the last page; `--all` does not follow
+  this cursor. Requires an Attribute plan.
+
+related:
+  [
+    get-attribute-attribution-set,
+    list-attribute-attribution-set-versions,
+    count-attribute-attribution-sets,
+    create-report,
+  ]
+
+keywords: [attribution center, cost attribution, chargeback, showback]

@@ -1,0 +1,32 @@
+command: get-datahub-invoice-import
+
+arguments:
+  id: >-
+    The import ID returned by `dci create-datahub-invoice-import` or shown by
+    `dci list-datahub-invoice-imports`.
+
+examples:
+  - description: Check an import's status and result.
+    command: "dci get-datahub-invoice-import <import-id>"
+  - description: Just the status, for a polling loop (repeat every few seconds while it is `processing`).
+    command: "dci get-datahub-invoice-import <import-id> --output json | jq -r .status"
+  - description: Why an import needs review or failed.
+    command: "dci get-datahub-invoice-import <import-id> --fields status,errorCode,errorMessage --output json"
+
+notes: |
+  `processing` is the only non-final status. The others:
+
+  - `imported`: records were written; `dataset`, `datasetCreated`, `recordCount` and `invoice`
+    are set.
+  - `duplicate`: the invoice was already imported and `force` was not set; `existingImportId`
+    names the earlier import.
+  - `needsReview`: an automatic check blocked the import (see `errorCode`, for example
+    `lines_do_not_reconcile` or `low_confidence`); fix and import it from the Invoice imports
+    list in the DoiT console, or upload a corrected PDF.
+  - `failed`: `errorCode` and `errorMessage` say why.
+
+  Nothing is written for `duplicate`, `needsReview` and `failed`. With `errorCode`
+  `import_partially_written`, do not upload the invoice again: confirm the import in the
+  console to finish it.
+
+related: [list-datahub-invoice-imports, create-datahub-invoice-import, list-datahub-datasets]

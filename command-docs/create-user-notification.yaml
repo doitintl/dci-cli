@@ -1,0 +1,54 @@
+command: create-user-notification
+
+arguments:
+  user-id: >-
+    User ID as shown by `dci list-users` (invited users included). The user must belong to the
+    current customer.
+
+examples:
+  - description: Send a user cost anomalies of $100 or more, for every allocation.
+    command: >-
+      dci create-user-notification <user-id> name: "Anomaly alerts",
+      settings.costAnomalies{minSeverity: warning, minExcessCost{amount: "100.00", currency: USD},
+      allocations{mode: all, ids: []}} --idempotency-key "$(uuidgen)"
+  - description: A daily digest for two allocations.
+    command: >-
+      dci create-user-notification <user-id> name: "Daily digest",
+      settings.dailyDigest.allocationIds: [<allocation-id>, <allocation-id>] --idempotency-key "$(uuidgen)"
+  - description: Check the request server-side first, including the user's permissions; nothing is created.
+    command: "dci create-user-notification <user-id> --dry-run < notification.json"
+  - description: Several types at once, from a JSON file.
+    command: 'dci create-user-notification <user-id> --idempotency-key "$(uuidgen)" < notification.json'
+    output: |
+      # notification.json
+      {"name": "Billing",
+       "settings": {"newInvoices": {}, "paymentReminders": {}, "creditUtilization": {}}}
+
+notes: |
+  `name` and `settings` are required, with at least one type in `settings`. There is no
+  destination field: the server sends personal notifications to the user's own email. A type
+  with no options is subscribed with an empty object, for example `"cloudIncidents": {}`.
+  `awsBillingDataImport` is organization-only and returns `422` here.
+
+  Requires the `usersManager` (Users Manager) permission. For every subscribed type except
+  `costAnomalies`, the target user must also hold that type's permission (for example Invoice
+  Viewer for invoice types, Cloud Analytics User for digests); otherwise the API returns `403`
+  naming the `permission` and `notificationType`. The API requires an `Idempotency-Key` on every
+  real call.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true`: it runs the same checks as a real
+  create and returns the would-be config with null `id`, `createTime`, `updateTime`, and `etag`.
+  :::
+
+related:
+  [
+    list-user-notifications,
+    get-user-notification,
+    update-user-notification,
+    delete-user-notification,
+    list-users,
+    create-customer-notification,
+  ]
+
+keywords: [personal alert, notify user, email me, anomaly notification]

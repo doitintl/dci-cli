@@ -1,0 +1,41 @@
+command: create-custom-metric
+
+examples:
+  - description: Cost of one allocation divided by usage of another, shown with up to two decimals.
+    command: 'dci create-custom-metric --idempotency-key "$(uuidgen)" < metric.json'
+    output: |
+      # metric.json
+      {"name": "Cost per ride", "description": "Total cost divided by reported rides",
+       "variables": [{"metric": {"type": "basic", "value": "cost"}, "allocationId": "<allocation-id>"},
+                     {"metric": {"type": "basic", "value": "usage"}, "allocationId": "<other-allocation-id>"}],
+       "formula": "A/B", "unitType": "number", "decimals": {"min": 0, "max": 2}}
+  - description: Check a metric with a DataHub variable server-side first; nothing is created and the CLI supplies a throwaway idempotency key.
+    command: >-
+      dci create-custom-metric name: "Cost per completed ride",
+      variables: [{metric{type: basic, value: cost}, allocationId: <allocation-id>},
+      {metric{type: extended, value: completed_rides}, allocationId: <other-allocation-id>}],
+      formula: A/B, unitType: currency --dry-run
+  - description: Create it and capture the new ID, which a report uses as its custom metric.
+    command: 'dci create-custom-metric --idempotency-key "$(uuidgen)" --output json < metric.json | jq -r .id'
+
+notes: |
+  `name`, `variables` (one to five) and `formula` are required. The order of `variables` sets
+  their letters, `A` for the first up to `E`, and `formula` combines those letters with numbers,
+  `+ - * /` and parentheses. Each variable needs the ID of a **single** allocation from
+  `dci list-allocations` (create the allocations first; a group allocation is rejected) and a
+  `metric`: `basic` with `cost`, `usage` or `savings`, or `extended` with a key that
+  `dci list-extended-metrics --filter dataSource:billing,billing-datahub` lists.
+
+  Requires the calculated metrics entitlement and a metrics write permission. The API requires
+  an `Idempotency-Key` on every call; retrying with the same key and body returns the stored
+  response (keys are kept for 24 hours).
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true`: the response is the metric that
+  would be created, with placeholder `id`, `etag`, `createTime` and `updateTime`. When you omit
+  `--idempotency-key` under `--dry-run`, the CLI generates a throwaway one.
+  :::
+
+related: [list-custom-metrics, get-custom-metric, update-custom-metric, list-extended-metrics, list-allocations]
+
+keywords: [calculated metric, formula, unit cost, cost per]

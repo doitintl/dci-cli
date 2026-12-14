@@ -1,0 +1,25 @@
+command: get-invoice-pdf
+
+arguments:
+  id: >-
+    Invoice number as shown by `dci list-invoices`. Cancelled invoices and credit memos work
+    too.
+
+examples:
+  - description: Save an invoice as a PDF file (the CLI prints the PDF bytes base64-encoded, so decode them).
+    command: "dci get-invoice-pdf <invoice-id> | base64 --decode > invoice.pdf"
+  - description: Download it and open it in the default PDF viewer (macOS).
+    command: "dci get-invoice-pdf <invoice-id> | base64 --decode > invoice.pdf && open invoice.pdf"
+
+notes: |
+  :::note Base64 output
+  The CLI writes the PDF base64-encoded, to the terminal and to `--output-file` alike, so pipe it
+  through `base64 --decode` to get a file a PDF viewer opens.
+  :::
+
+  A `404` means either that no invoice with this number exists or that the invoice has no PDF
+  document.
+
+related: [list-invoices, get-invoice, get-entity-invoice-explainer]
+
+keywords: [download invoice, invoice pdf, billing document]

@@ -1,0 +1,58 @@
+command: create-customer-notification
+
+examples:
+  - description: Email the FinOps team about every new invoice, across all billing profiles.
+    command: >-
+      dci create-customer-notification name: "New invoices",
+      destinations{emails: [finops@example.com], slackChannels: [], teamsChannels: []},
+      settings.newInvoices.billingProfileIds: [] --idempotency-key "$(uuidgen)"
+  - description: Post cost anomalies of $100 or more for every allocation to a Slack channel.
+    command: >-
+      dci create-customer-notification name: "Cost anomalies",
+      destinations{emails: [], slackChannels: [<slack-channel-id>], teamsChannels: []},
+      settings.costAnomalies{minSeverity: warning, minExcessCost{amount: "100.00", currency: USD},
+      allocations{mode: all, ids: []}} --idempotency-key "$(uuidgen)"
+  - description: Check the request server-side first; nothing is created and the CLI supplies a throwaway idempotency key.
+    command: "dci create-customer-notification --dry-run < notification.json"
+  - description: Create several types at once from a JSON file.
+    command: 'dci create-customer-notification --idempotency-key "$(uuidgen)" < notification.json'
+    output: |
+      # notification.json
+      {"name": "Billing and insights",
+       "destinations": {"emails": ["finops@example.com"], "slackChannels": [], "teamsChannels": []},
+       "settings": {"paymentReminders": {}, "creditUtilization": {},
+                    "insights": {"pillars": ["cost", "security"], "severities": ["critical", "high"]}}}
+
+notes: |
+  `name`, `destinations`, and `settings` are required. `destinations` must carry all three
+  arrays (`emails`, `slackChannels`, `teamsChannels`) with at least one non-empty. `settings`
+  has one property per subscribed type; a type with no options is subscribed with an empty
+  object, for example `"cloudIncidents": {}`. `dailyDigest` and `weeklyDigest` need at least
+  one allocation ID; `costAnomalies` needs `minSeverity`, `minExcessCost` (whole USD), and
+  `allocations` (`mode: all` with empty `ids`, or `include`/`exclude` with at least one ID).
+
+  Every destination channel must be supported by every subscribed type: `expertInsights` and
+  `dataIntegrationSyncFailure` support email and Slack only, so a Teams destination with
+  either returns `422`. A Teams destination also needs the Teams entitlement. Slack and Teams
+  channel IDs are not looked up for you.
+
+  Requires the `settings` (Manage settings) permission. The API requires an `Idempotency-Key`
+  on every real call; the same key with the same body replays the original response.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true`: it runs the same checks as a real
+  create and returns the would-be config with `id`, `createTime`, `updateTime`, and `etag` set
+  to `null`, without creating anything.
+  :::
+
+related:
+  [
+    list-customer-notifications,
+    get-customer-notification,
+    update-customer-notification,
+    delete-customer-notification,
+    create-user-notification,
+    list-allocations,
+  ]
+
+keywords: [organization alerts, notify team, slack alert, email alert, anomaly notification]

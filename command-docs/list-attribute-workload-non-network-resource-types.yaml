@@ -1,0 +1,20 @@
+command: list-attribute-workload-non-network-resource-types
+
+examples:
+  - description: The billed services other than network that one workload used in November, highest cost first.
+    command: >-
+      dci list-attribute-workload-non-network-resource-types --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id>
+  - description: Just the names, one per line.
+    command: >-
+      dci list-attribute-workload-non-network-resource-types --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id> --output json | jq -r '.resourceTypes[]'
+
+notes: |
+  :::info No cost amounts
+  Returns at most 50 service names and no costs. It shows a customer without a
+  paid Attribute plan, who sees network cost only, which other cost types a
+  workload has. For costs, use `dci query-attribute-workload-resources-table`.
+  :::
+
+related: [query-attribute-workload-resources-table, get-attribute-workload-details, query-attribute-workloads-table]

@@ -1,0 +1,41 @@
+command: update-custom-metric
+
+arguments:
+  id: >-
+    Custom metric ID as shown by `dci list-custom-metrics`.
+
+examples:
+  - description: Rename a metric, passing the etag from `dci get-custom-metric`.
+    command: >-
+      dci update-custom-metric <metric-id> name: "Cost per completed ride"
+      --if-match <etag> --idempotency-key "$(uuidgen)"
+  - description: Change the display precision; `min` and `max` are always sent together.
+    command: 'dci update-custom-metric <metric-id> decimals{min: 0, max: 3} --if-match <etag> --idempotency-key "$(uuidgen)"'
+  - description: Add a third variable and use it in the formula, previewed server-side first.
+    command: "dci update-custom-metric <metric-id> --if-match <etag> --dry-run < patch.json"
+    output: |
+      # patch.json
+      {"variables": [{"metric": {"type": "basic", "value": "cost"}, "allocationId": "<allocation-id>"},
+                     {"metric": {"type": "basic", "value": "usage"}, "allocationId": "<other-allocation-id>"},
+                     {"metric": {"type": "basic", "value": "savings"}, "allocationId": "<allocation-id>"}],
+       "formula": "(A-C)/B"}
+
+notes: |
+  The body is a JSON Merge Patch: send at least one field, and the ones you leave out stay as
+  they are. `variables` replaces the whole list and the letters follow the new order, so send
+  `formula` too when the number or order of variables changes. `decimals: null` removes the
+  display precision (send it from a file); every other field rejects `null`, and
+  `description: ""` clears the description.
+
+  You must own the metric, be an editor of it, or the metric must be editable by everyone, and
+  you need a metrics write permission. The API requires `If-Match` with the current etag (the
+  `etag` field of `dci get-custom-metric`; a stale value returns `412`) and an
+  `Idempotency-Key`.
+
+  :::info Dry run is server-side
+  `--dry-run` sends the request with the API's `dryRun=true`: the response is the metric as it
+  would be after the update, and nothing is written. When you omit `--idempotency-key` under
+  `--dry-run`, the CLI generates a throwaway one.
+  :::
+
+related: [get-custom-metric, list-custom-metrics, create-custom-metric, delete-custom-metric]

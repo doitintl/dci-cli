@@ -1,0 +1,21 @@
+command: get-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+    An unknown or deleted attribution returns `404`.
+
+examples:
+  - description: Show one attribution and its latest rule version.
+    command: "dci get-attribute-attribution-set <attribution-set-id>"
+  - description: The full record as JSON, rules included.
+    command: "dci get-attribute-attribution-set <attribution-set-id> --output json"
+  - description: Whether the latest version is published (`etl-ready`) or a draft (`ui-draft`).
+    command: "dci get-attribute-attribution-set <attribution-set-id> --output json | jq -r .rule.state"
+
+notes: |
+  In a Cloud Analytics report with `dataSource: attribution`, use the `attributionSetId` with
+  `-` replaced by `_` as the id of the `attribution_tier_1`, `attribution_tier_2` and
+  `attribution_tier_3` dimensions. Requires an Attribute plan.
+
+related: [list-attribute-attribution-sets, list-attribute-attribution-set-versions, count-attribute-attribution-sets]

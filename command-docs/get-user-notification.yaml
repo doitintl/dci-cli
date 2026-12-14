@@ -1,0 +1,23 @@
+command: get-user-notification
+
+arguments:
+  user-id: >-
+    User ID as shown by `dci list-users`. The user must belong to the current customer.
+  id: >-
+    Notification config ID as shown by `dci list-user-notifications <user-id>`. An ID that does
+    not belong to this user returns `404`.
+
+examples:
+  - description: Show one personal notification config.
+    command: "dci get-user-notification <user-id> <notification-id>"
+  - description: The full record as JSON, for scripts or as the starting point of an update.
+    command: "dci get-user-notification <user-id> <notification-id> --output json"
+  - description: Read the current etag, which update and delete require as `--if-match`.
+    command: "dci get-user-notification <user-id> <notification-id> --output json | jq -r .etag"
+
+notes: |
+  Requires the `usersManager` (Users Manager) permission. A subscribed type stays in the
+  response even if the user later loses that type's permission; permissions are checked on
+  create and update, not on read.
+
+related: [list-user-notifications, update-user-notification, delete-user-notification, create-user-notification]

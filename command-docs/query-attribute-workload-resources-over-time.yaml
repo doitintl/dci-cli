@@ -1,0 +1,25 @@
+command: query-attribute-workload-resources-over-time
+
+examples:
+  - description: Daily cost of one workload in November, split by its top 10 resources plus Others.
+    command: >-
+      dci query-attribute-workload-resources-over-time --from 2026-11-01 --to 2026-11-30
+      workloadId: <workload-id>, filterConditions.and: []
+  - description: Weekly cost of its top 3 resources over the quarter.
+    command: >-
+      dci query-attribute-workload-resources-over-time --from 2026-09-01 --to 2026-11-30
+      --granularity week --limit 3 workloadId: <workload-id>, filterConditions.and: []
+
+notes: |
+  :::info Where workloadId comes from
+  Get `workloadId` from a `workload` row of `dci query-attribute-workloads-table`.
+  `--granularity` defaults to `day`; keep `hour` to ranges of a few days.
+  :::
+
+related:
+  [
+    query-attribute-workload-resources-table,
+    query-attribute-workload-resources-stats,
+    get-attribute-workload-details,
+    query-attribute-workloads-over-time,
+  ]
