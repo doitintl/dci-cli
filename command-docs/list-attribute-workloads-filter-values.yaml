@@ -11,8 +11,6 @@ arguments:
 examples:
   - description: The namespaces that had workload cost in November.
     command: "dci list-attribute-workloads-filter-values namespace --from 2026-11-01 --to 2026-11-30 --limit 100"
-  - description: Cluster names that contain a word.
-    command: "dci list-attribute-workloads-filter-values platform_name --from 2026-11-01 --to 2026-11-30 --limit 100 --search prod"
   - description: The next page, passing back the previous response's nextCursor.
     command: >-
       dci list-attribute-workloads-filter-values resourceType --from 2026-11-01 --to 2026-11-30 --limit 100
@@ -22,7 +20,7 @@ notes: |
   :::tip Paging
   `--limit` (1 to 1000) is required. When the response has `nextCursor`, pass it
   as `--after` for the next page; no `nextCursor` means the last page. Only the
-  date range narrows the list, not other filters.
+  date range narrows the list, not other filters. Don't use `--all` or `--search` here: dci can't follow this cursor yet and may return repeated rows or fail.
   :::
 
 related:

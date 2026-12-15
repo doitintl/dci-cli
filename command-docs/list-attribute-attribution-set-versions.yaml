@@ -17,6 +17,6 @@ examples:
 notes: |
   Drafts are included; discarded versions are not. Use it to see how an attribution's rules
   changed over time. The API pages with its own cursor (`--limit` 1 to 200, default 100, then
-  `nextCursor` back as `--after`); `--all` does not follow it. Requires an Attribute plan.
+  `nextCursor` back as `--after`). Don't use `--all` or `--search` here: dci can't follow this cursor yet and may return repeated rows or fail. Requires an Attribute plan.
 
 related: [get-attribute-attribution-set, list-attribute-attribution-sets]

@@ -6,8 +6,6 @@ arguments:
 examples:
   - description: The tag keys on cloud resources in November.
     command: "dci list-attribute-workloads-resource-tag-keys resourceTags --from 2026-11-01 --to 2026-11-30 --limit 100"
-  - description: Tag keys that contain a word.
-    command: "dci list-attribute-workloads-resource-tag-keys resourceTags --from 2026-11-01 --to 2026-11-30 --limit 100 --search team"
   - description: The next page, passing back the previous response's nextCursor.
     command: >-
       dci list-attribute-workloads-resource-tag-keys resourceTags --from 2026-11-01 --to 2026-11-30 --limit 100
@@ -17,7 +15,7 @@ notes: |
   :::info For information only
   The list covers every tagged resource in the date range, including resources
   no workload uses and billing metadata labels. Tags cannot be used in
-  `filterConditions` yet.
+  `filterConditions` yet. Page with `--after` and the response's `nextCursor`. Don't use `--all` or `--search` here: dci can't follow this cursor yet and may return repeated rows or fail.
   :::
 
 related: [list-attribute-workloads-resource-tag-values, list-attribute-workloads-filter-values]
