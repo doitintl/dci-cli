@@ -21,8 +21,8 @@ notes: |
   `_`. Only published attributions with data have cost.
 
   The API pages with its own cursor: up to `--limit` items (1 to 200, default 100), then send
-  `nextCursor` back as `--after`. No `nextCursor` means the last page; `--all` does not follow
-  this cursor. Requires an Attribute plan.
+  `nextCursor` back as `--after`. No `nextCursor` means the last page. Don't use `--all` or `--search` here: dci can't follow this cursor yet and may return repeated rows or fail.
+  Requires an Attribute plan.
 
 related:
   [
