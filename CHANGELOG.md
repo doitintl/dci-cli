@@ -26,7 +26,7 @@ latest version, run `dci update`, or see
 [install and update](https://help.doit.com/docs/cli#download-and-install) in
 the CLI guide.
 
-## v2.9.1 — December 14, 2026
+## v2.9.1 — December 17, 2026
 
 ### New
 
@@ -42,12 +42,21 @@ the CLI guide.
 
 - The `dci create-budget --help` examples now include `scopes`, which the
   API requires when creating a budget.
+- `dci ai` now uses Claude Opus 5.5 by default, and `/model` offers Claude
+  Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5 and Claude Haiku 5.5. A model
+  you saved earlier, or set with `DCI_AI_MODEL`, still works, with a warning.
 
 ### Fixed
 
 - `dci get-invoice-pdf` now saves a real PDF file with `--output-file` or a
   redirect, instead of base64-encoded text. It no longer prints the PDF to
   the terminal. In `dci ai`, the PDF is saved to the current directory.
+- `dci ai` no longer fails with an HTTP 400 error after switching to another
+  customer during a conversation.
+- `dci ai` with DoiT-provided access no longer asks you to run `dci login`
+  when your session has expired. It renews the session automatically.
+- `dci update` now works on a standalone install you renamed, such as
+  `dci-standalone`. It used to fail with "executable not found in tar".
 
 ## v2.9.0 — October 16, 2026
 
