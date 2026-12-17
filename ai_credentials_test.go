@@ -584,4 +584,30 @@ func TestAIDCIBearerRefresh(t *testing.T) {
 			t.Fatalf("got %q, err %v, refresh calls %d", got, err, *calls)
 		}
 	})
+
+	t.Run("DCI_API_KEY_FILE is never refreshed", func(t *testing.T) {
+		seedCacheFile(t, map[string]any{"token": "stale-session", "expires": time.Now().Add(-time.Hour), "refresh": "r1"})
+		keyPath := filepath.Join(t.TempDir(), "key")
+		if err := os.WriteFile(keyPath, []byte("file-key-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(apiKeyEnvName, "")
+		t.Setenv(apiKeyFileEnvName, keyPath)
+		calls := fakeTokenEndpoint(t, func(w http.ResponseWriter, r *http.Request) {})
+		got, err := aiDCIBearer(context.Background())
+		if err != nil || got != "file-key-token" || *calls != 0 {
+			t.Fatalf("got %q, err %v, refresh calls %d", got, err, *calls)
+		}
+	})
+
+	t.Run("an unreadable DCI_API_KEY_FILE never falls back to the session", func(t *testing.T) {
+		seedCacheFile(t, map[string]any{"token": "session-token", "expires": time.Now().Add(time.Hour), "refresh": "r1"})
+		t.Setenv(apiKeyEnvName, "")
+		t.Setenv(apiKeyFileEnvName, filepath.Join(t.TempDir(), "missing"))
+		calls := fakeTokenEndpoint(t, func(w http.ResponseWriter, r *http.Request) {})
+		got, err := aiDCIBearer(context.Background())
+		if err != nil || got != "" || *calls != 0 {
+			t.Fatalf("got %q, err %v, refresh calls %d", got, err, *calls)
+		}
+	})
 }
