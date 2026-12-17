@@ -54,6 +54,20 @@ func rawPassthroughContentType(contentType string) bool {
 	return false
 }
 
+// rawDocumentContentType reports whether a successful body is a binary
+// document, today only invoice PDFs. It is kept out of
+// rawPassthroughContentType on purpose: that allowlist also decides which
+// operations are paged exports (export_pagination.go, help flags), and a PDF
+// is neither paged nor re-importable. Restish leaves such a body as []byte
+// and would print it base64-encoded, so it needs the same verbatim passthrough.
+func rawDocumentContentType(contentType string) bool {
+	value := strings.ToLower(strings.TrimSpace(contentType))
+	if index := strings.IndexByte(value, ';'); index >= 0 {
+		value = strings.TrimSpace(value[:index])
+	}
+	return value == "application/pdf"
+}
+
 // rawPassthroughCSV reports whether the content type is one of the CSV
 // spellings, the only shape --for-reimport can rewrite.
 func rawPassthroughCSV(contentType string) bool {
@@ -70,6 +84,9 @@ func rawBodyFileExtension(contentType string) string {
 	if rawPassthroughCSV(contentType) {
 		return ".csv"
 	}
+	if rawDocumentContentType(contentType) {
+		return ".pdf"
+	}
 	if rawPassthroughContentType(contentType) {
 		return ".jsonl"
 	}
@@ -83,7 +100,8 @@ func rawPassthroughBody(resp cli.Response) ([]byte, bool) {
 	if resp.Status < 200 || resp.Status >= 300 {
 		return nil, false
 	}
-	if !rawPassthroughContentType(headerValue(resp.Headers, "Content-Type")) {
+	contentType := headerValue(resp.Headers, "Content-Type")
+	if !rawPassthroughContentType(contentType) && !rawDocumentContentType(contentType) {
 		return nil, false
 	}
 	switch body := resp.Body.(type) {
@@ -131,10 +149,23 @@ func (guard rawBodyOutputGuard) Format(resp cli.Response) error {
 	if err != nil {
 		return reportOutputFileError(err)
 	}
+	if target == "" && isRaw && rawDocumentContentType(headerValue(resp.Headers, "Content-Type")) && os.Getenv(aiSessionChildEnvName) == "1" {
+		// Inside dci ai the output joins the chat and the model's context,
+		// where PDF bytes are useless, so save it as if `--output-file .` was
+		// passed: the API's suggested name, never overwriting a file.
+		if target, err = resolveOutputFilePathFor(".", resp); err != nil {
+			return reportOutputFileError(err)
+		}
+	}
 
 	if target == "" {
 		if !isRaw {
 			return guard.next.Format(resp)
+		}
+		// Binary bytes on a terminal print as garbage and can leave it in a
+		// broken state; a pipe or redirect is fine.
+		if rawDocumentContentType(headerValue(resp.Headers, "Content-Type")) && stdoutIsTTY() {
+			return fmt.Errorf("refusing to print a PDF to the terminal; save it with --output-file invoice.pdf or redirect stdout to a file")
 		}
 		if _, writeErr := cli.Stdout.Write(body); writeErr != nil {
 			return writeErr
@@ -143,8 +174,20 @@ func (guard rawBodyOutputGuard) Format(resp cli.Response) error {
 		return nil
 	}
 
-	file, err := os.Create(target)
+	// A name the API chose (not one the user typed) must never replace a
+	// file, and dci ai runs several commands at once, so the existence check
+	// in resolveOutputFilePathFor can lose a race. Creating it exclusively
+	// makes the refusal atomic; a user-named path still overwrites.
+	openFlags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	derived := target != strings.TrimSpace(viper.GetString("output-file"))
+	if derived {
+		openFlags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	file, err := os.OpenFile(target, openFlags, 0o666)
 	if err != nil {
+		if derived && os.IsExist(err) {
+			return reportOutputFileError(fmt.Errorf("%s already exists; pass an explicit --output-file path to overwrite it", target))
+		}
 		return reportOutputFileError(err)
 	}
 	written, formatErr := guard.writeTo(file, resp, body, isRaw)
@@ -203,7 +246,10 @@ func (writer *countingWriter) Write(data []byte) (int, error) {
 // `--output-file .` lands the export under the name the console would have
 // used; anything else is used verbatim, overwriting like a shell redirect.
 func resolveOutputFilePath(resp cli.Response) (string, error) {
-	requested := strings.TrimSpace(viper.GetString("output-file"))
+	return resolveOutputFilePathFor(strings.TrimSpace(viper.GetString("output-file")), resp)
+}
+
+func resolveOutputFilePathFor(requested string, resp cli.Response) (string, error) {
 	if requested == "" {
 		return "", nil
 	}
