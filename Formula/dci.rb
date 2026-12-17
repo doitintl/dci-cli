@@ -1,25 +1,25 @@
 class Dci < Formula
   desc "Cloud Intelligence™ CLI"
   homepage "https://github.com/doitintl/dci-cli"
-  version "2.9.0"
+  version "2.9.1"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.0/dci_2.9.0_darwin_arm64.tar.gz"
-      sha256 "892c74e46ec5e774ab5fbebc9ed65187ba0ccc150dbb4cbe65a66027b23159d5"
+      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.1/dci_2.9.1_darwin_arm64.tar.gz"
+      sha256 "b98c59799db221464d4ff82d9af5f47335f7ba699e03aa5cbf90e4b4395a39f2"
     else
-      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.0/dci_2.9.0_darwin_amd64.tar.gz"
-      sha256 "fb17b651c34217653bf5d40e02f98910213130c5d00e21a1555c06be90817644"
+      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.1/dci_2.9.1_darwin_amd64.tar.gz"
+      sha256 "a6d6fb536cb2a6a4aea9a2ab6cd60a87862c8428c83e9d3eadb8a0063db82b02"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.0/dci_2.9.0_linux_arm64.tar.gz"
-      sha256 "8891cfab4570f875c55a3309cc1b3ed37c73fefebb9e923850c76d1e76830dde"
+      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.1/dci_2.9.1_linux_arm64.tar.gz"
+      sha256 "4479d11c2b363b7775d7ac53399420c23145f8150cc512f48b9ae2c067262129"
     else
-      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.0/dci_2.9.0_linux_amd64.tar.gz"
-      sha256 "442710d893f7acd78c608498064f8ec9fee5c27a7c53e48f58bc6982355b5970"
+      url "https://github.com/doitintl/dci-cli/releases/download/v2.9.1/dci_2.9.1_linux_amd64.tar.gz"
+      sha256 "c35f66012e7634e51b8e76cfd03cbf5860f408a7fdc36a01342a33a2f9032b54"
     end
   end
 

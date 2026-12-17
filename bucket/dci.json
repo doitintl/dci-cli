@@ -1,12 +1,12 @@
 {
-  "version": "2.9.0",
+  "version": "2.9.1",
   "description": "Cloud Intelligence™ CLI",
   "homepage": "https://github.com/doitintl/dci-cli",
   "license": "SEE REPOSITORY",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/doitintl/dci-cli/releases/download/v2.9.0/dci_2.9.0_windows_amd64.zip",
-      "hash": "b07d5a7c864674c15a82c6fa4e5a7cea531da30ebe6d5650c27d02161ce4a173"
+      "url": "https://github.com/doitintl/dci-cli/releases/download/v2.9.1/dci_2.9.1_windows_amd64.zip",
+      "hash": "2ada2caa5f7dbfc0269621fa155f0f76bf44125b8cc145feba70d5543dfa530e"
     }
   },
   "bin": "dci.exe",
