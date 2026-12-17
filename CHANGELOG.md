@@ -43,6 +43,12 @@ the CLI guide.
 - The `dci create-budget --help` examples now include `scopes`, which the
   API requires when creating a budget.
 
+### Fixed
+
+- `dci get-invoice-pdf` now saves a real PDF file with `--output-file` or a
+  redirect, instead of base64-encoded text. It no longer prints the PDF to
+  the terminal. In `dci ai`, the PDF is saved to the current directory.
+
 ## v2.9.0 — October 16, 2026
 
 ### New
