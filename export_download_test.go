@@ -503,3 +503,130 @@ func (failingFormatter) Format(resp cli.Response) error {
 	_, _ = cli.Stdout.Write([]byte("half a table"))
 	return fmt.Errorf("rendering blew up")
 }
+
+// Invoice PDFs arrive as raw []byte. Restish would print them base64-encoded;
+// they must reach stdout and --output-file byte for byte, but stay out of the
+// paged-export allowlist (export_pagination.go, help flag sets).
+func pdfResponse(body []byte) cli.Response {
+	return cli.Response{
+		Status:  200,
+		Headers: map[string]string{"Content-Type": "application/pdf"},
+		Body:    body,
+	}
+}
+
+func TestRawBodyOutputGuardWritesPDFVerbatim(t *testing.T) {
+	resetExportDownloadState(t)
+	stdout := captureExportStdout(t)
+	next := &recordingFormatter{}
+	pdf := []byte("%PDF-1.7\n\x00\xff\xfe binary\n%%EOF\n")
+
+	if err := (rawBodyOutputGuard{next: next}).Format(pdfResponse(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	if next.called {
+		t.Error("delegated a PDF body to the renderers; want a verbatim write")
+	}
+	if stdout.String() != string(pdf) {
+		t.Errorf("stdout = %q, want the PDF bytes verbatim", stdout.String())
+	}
+}
+
+// A dci ai child (slash command or model tool call) saves the PDF under the
+// API's suggested name instead of pouring bytes into the chat, and a second
+// download refuses to overwrite the first.
+func TestRawBodyOutputGuardSavesPDFInAISession(t *testing.T) {
+	resetExportDownloadState(t)
+	t.Setenv(aiSessionChildEnvName, "1")
+	t.Chdir(t.TempDir())
+	stdout := captureExportStdout(t)
+	capturePaginationStderr(t)
+	pdf := []byte("%PDF-1.7\n\x00\xff\n%%EOF\n")
+	resp := pdfResponse(pdf)
+	resp.Headers["Content-Disposition"] = `attachment; filename="INV-0001.pdf"`
+
+	if err := (rawBodyOutputGuard{next: &recordingFormatter{}}).Format(resp); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want no bytes written", stdout.String())
+	}
+	written, err := os.ReadFile("INV-0001.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(written) != string(pdf) {
+		t.Errorf("file = %q, want the PDF bytes verbatim", written)
+	}
+	resp.Body = []byte("%PDF-1.7\nnewer\n%%EOF\n")
+	if err := (rawBodyOutputGuard{next: &recordingFormatter{}}).Format(resp); err != nil {
+		t.Fatal(err)
+	}
+	if responseExitCode != exitUsage {
+		t.Errorf("second download exit code = %d, want %d (refuse to overwrite)", responseExitCode, exitUsage)
+	}
+	if again, _ := os.ReadFile("INV-0001.pdf"); string(again) != string(pdf) {
+		t.Errorf("file = %q after second download, want the first PDF untouched", again)
+	}
+}
+
+// The existence check and the file creation are two steps, and dci ai runs
+// commands concurrently, so a file can appear in between. A dangling symlink
+// passes os.Stat but still exists for an exclusive create, which stands in
+// for that race: the derived name must be refused, not written through.
+func TestRawBodyOutputGuardDerivedNameCreatesExclusively(t *testing.T) {
+	resetExportDownloadState(t)
+	t.Setenv(aiSessionChildEnvName, "1")
+	t.Chdir(t.TempDir())
+	captureExportStdout(t)
+	capturePaginationStderr(t)
+	if err := os.Symlink("missing-target.pdf", "INV-0002.pdf"); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	resp := pdfResponse([]byte("%PDF-1.7\n%%EOF\n"))
+	resp.Headers["Content-Disposition"] = `attachment; filename="INV-0002.pdf"`
+
+	if err := (rawBodyOutputGuard{next: &recordingFormatter{}}).Format(resp); err != nil {
+		t.Fatal(err)
+	}
+	if responseExitCode != exitUsage {
+		t.Errorf("exit code = %d, want %d (refuse to overwrite)", responseExitCode, exitUsage)
+	}
+	if _, err := os.Stat("missing-target.pdf"); err == nil {
+		t.Error("wrote through the symlink; want an exclusive create to refuse")
+	}
+}
+
+func TestRawBodyOutputGuardWritesPDFOutputFile(t *testing.T) {
+	resetExportDownloadState(t)
+	captureExportStdout(t)
+	capturePaginationStderr(t)
+	path := filepath.Join(t.TempDir(), "invoice.pdf")
+	viper.Set("output-file", path)
+	pdf := []byte("%PDF-1.7\n\x00\xff binary\n%%EOF\n")
+
+	if err := (rawBodyOutputGuard{next: &recordingFormatter{}}).Format(pdfResponse(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(written) != string(pdf) {
+		t.Errorf("file = %q, want the PDF bytes verbatim", written)
+	}
+}
+
+func TestRawDocumentContentTypeStaysOutOfExportAllowlist(t *testing.T) {
+	for _, contentType := range []string{"application/pdf", "Application/PDF; qs=1"} {
+		if !rawDocumentContentType(contentType) {
+			t.Errorf("rawDocumentContentType(%q) = false, want true", contentType)
+		}
+		if rawPassthroughContentType(contentType) {
+			t.Errorf("rawPassthroughContentType(%q) = true; a PDF is not a paged export", contentType)
+		}
+	}
+	if got := rawBodyFileExtension("application/pdf"); got != ".pdf" {
+		t.Errorf("rawBodyFileExtension(pdf) = %q, want .pdf", got)
+	}
+}
