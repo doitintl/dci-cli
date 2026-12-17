@@ -1,0 +1,29 @@
+command: list-reseller-invoices
+
+examples:
+  - description: Invoices addressed to all your end customers, drafts and issued.
+    command: "dci list-reseller-invoices"
+  - description: One end customer's invoices.
+    command: "dci list-reseller-invoices --customer-id <customer-id>"
+  - description: Invoices generated on or after 1 August 2026 00:00 UTC (epoch milliseconds), every page.
+    command: "dci list-reseller-invoices --min-creation-time 1785542400000 --all"
+  - description: As a distributor, the invoices of one of your resellers.
+    command: "dci list-reseller-invoices --x-tenant-id <reseller-id> --all --output json"
+
+notes: |
+  For PartnerOps resellers (T2): returns the invoices addressed to your end customers (T3),
+  drafts (`status: proforma`) and issued, for every month since January 2025. Line items and
+  PDF documents are not included. Invoices addressed to a reseller or distributor are never
+  listed.
+
+  A distributor (T1) reads one reseller at a time: pass the reseller's ID with
+  `--x-tenant-id` and repeat for each reseller. Without it, a distributor gets `400
+  reseller-invoices.reseller_required`; an organization that is not a reseller gets `400
+  reseller-invoices.unsupported_customer`.
+
+  `--min-creation-time` and `--max-creation-time` filter on `generatedAt` and are inclusive.
+  Requires the `Invoices` or `Invoices Read Only` permission.
+
+related: [list-invoices, get-invoice]
+
+keywords: [partnerops, reseller, end customer invoices, distributor]
