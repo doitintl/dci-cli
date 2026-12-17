@@ -267,10 +267,12 @@ func aiProvidedEndpoint() (string, error) {
 // single request bounded by ctx and aiDCIRefreshTimeout, and it never falls
 // back to the browser login, which must not start in the middle of a turn.
 func aiDCIBearer(ctx context.Context) (string, error) {
-	// DCI_API_KEY is a long-lived key with nothing to refresh;
-	// applyAPIKeyAuth puts it in cli.Cache only, never on disk.
-	if key := strings.TrimSpace(os.Getenv(apiKeyEnvName)); key != "" {
-		return key, nil
+	// An API key (DCI_API_KEY or DCI_API_KEY_FILE) is long-lived with nothing
+	// to refresh, and never touches the OAuth cache on disk. A configured but
+	// unusable key file yields no bearer here rather than falling back to the
+	// OAuth session (see api_key.go).
+	if resolved := currentAPIKey(); resolved.configured() {
+		return strings.TrimSpace(resolved.key), nil
 	}
 	cache := aiDCICacheFromDisk()
 	if cache == nil {
@@ -472,8 +474,9 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 }
 
 // fetchAIProvidedToken calls the vend endpoint with the same bearer every
-// other CLI call uses: DCI_API_KEY, or the dci login session, renewed first
-// when it has expired (aiDCIBearer). Error strings are
+// other CLI call uses: the API key (DCI_API_KEY or DCI_API_KEY_FILE), or the
+// dci login session, renewed first when it has expired (aiDCIBearer). The
+// key-file path never writes to the OAuth cache. Error strings are
 // user-facing and self-contained: they flow verbatim through the session's
 // error event, so each names its fix and deliberately avoids the raw
 // status-code vocabulary aiFriendlyAPIError rewrites (ai_tui.go).
