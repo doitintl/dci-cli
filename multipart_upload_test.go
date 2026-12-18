@@ -542,3 +542,23 @@ func TestIngestDatahubEventsCSVUploadsMultipart(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildOperationRequestRejectsMultiSegmentPathArgument(t *testing.T) {
+	operation := cli.Operation{
+		Name:        "upload-attachment",
+		Method:      http.MethodPost,
+		URITemplate: "https://api.example.test/tickets/{id}/attachments",
+		PathParams:  []*cli.Param{{Name: "id", Type: "string"}},
+		QueryParams: []*cli.Param{{Name: "notify", Type: "boolean"}},
+	}
+	command := &cobra.Command{Use: "upload-attachment id"}
+	command.Flags().Bool("notify", false, "")
+	if err := command.Flags().Parse([]string{"--notify"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"T-42#", "T-42?x=1", "../T-42", ".."} {
+		if _, err := buildOperationRequest(operation, command, []string{value}, nil, "multipart/form-data"); err == nil {
+			t.Errorf("%q: request built", value)
+		}
+	}
+}

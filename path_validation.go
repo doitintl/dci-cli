@@ -120,6 +120,9 @@ func validatePathParameters(command *cobra.Command, args []string) error {
 		if index >= len(args) {
 			break
 		}
+		if err := pathSegmentError(parameter, args[index]); err != nil {
+			return err
+		}
 		elementType, isList := pathParameterElementType(parameter.Type)
 		check, checkable := pathParameterChecks[elementType]
 		if !checkable {
@@ -145,6 +148,23 @@ func validatePathParameters(command *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+// pathSegmentError rejects a path argument that would not stay one path
+// segment. Every request builder (restish's Run, the beta runner,
+// buildOperationRequest) substitutes the value into the URI raw and appends
+// the query string after it, so a reserved character would rewrite the path,
+// query or fragment actually sent — a trailing # drops every query flag,
+// the API's dryRun included.
+func pathSegmentError(parameter *cli.Param, value string) error {
+	if value != "." && value != ".." && !strings.ContainsAny(value, `/\?#%`) {
+		return nil
+	}
+	return pathParameterValidationError{
+		argumentName: parameter.OptionName(),
+		value:        value,
+		expectation:  "a single path segment (no /, \\, ?, #, % or dot segment)",
+	}
 }
 
 // pathParameterElementType splits restish's array[...] type notation into the
