@@ -262,6 +262,16 @@ func isDestructiveCommand(command *cobra.Command) bool {
 func enforceDestructiveConfirmation(command *cobra.Command, args []string) error {
 	if viper.GetBool("agent-dry-run") {
 		if command.LocalNonPersistentFlags().Lookup("dry-run") != nil {
+			// Skipping confirmation is safe only because the request carries
+			// the API's dryRun parameter. Re-check the path arguments against
+			// loaded metadata (the earlier check fails open without it), so
+			// none can detach the query string from the request sent.
+			if err := ensureDestructiveOperations(); err != nil {
+				return fmt.Errorf("load operation metadata: %w", err)
+			}
+			if err := validatePathParameters(command, args); err != nil {
+				return err
+			}
 			if err := ensureDryRunIdempotencyKey(command); err != nil {
 				return err
 			}

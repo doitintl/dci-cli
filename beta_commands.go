@@ -254,6 +254,9 @@ func betaOperationCommand(operation cli.Operation) *cobra.Command {
 
 			uri := operation.URITemplate
 			for index, parameter := range operation.PathParams {
+				if err := pathSegmentError(parameter, args[index]); err != nil {
+					return err
+				}
 				value, err := parameter.Parse(args[index])
 				if err != nil {
 					return fmt.Errorf("could not parse argument %s: %w", parameter.Name, err)

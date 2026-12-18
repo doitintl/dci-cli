@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -336,8 +337,8 @@ func TestDryRunNeverExecutesNonDestructiveCommand(t *testing.T) {
 }
 
 func TestDryRunDefersToOperationOwnedFlag(t *testing.T) {
-	setDestructiveOperations([]cli.Operation{{Name: "cancel-invite", Method: "POST"}})
 	resetDestructiveContractState()
+	setDestructiveOperations([]cli.Operation{{Name: "cancel-invite", Method: "POST"}})
 	viper.Reset()
 	viper.Set("agent-dry-run", true)
 	t.Cleanup(func() {
@@ -392,6 +393,7 @@ func TestDryRunDefersToOperationOwnedFlag(t *testing.T) {
 func TestDryRunPreservesExplicitIdempotencyKey(t *testing.T) {
 	viper.Reset()
 	viper.Set("agent-dry-run", true)
+	setDestructiveOperations([]cli.Operation{{Name: "cancel-invite", Method: "POST"}})
 	t.Cleanup(func() {
 		viper.Reset()
 		resetDestructiveContractState()
@@ -561,5 +563,41 @@ func TestEnsureConfirmTargetDetailsSkipsOutsideTUI(t *testing.T) {
 	ensureConfirmTargetDetails("delete-report", []string{"ExampleReport1000000"})
 	if commandResolvedTarget("delete-report") != nil {
 		t.Fatal("no lookup must mean no resolved target")
+	}
+}
+
+// An operation-owned dry run skips confirmation only because the request
+// carries dryRun; a path argument that could detach the query string (a
+// trailing # turns it into a fragment that is never sent) must fail instead.
+func TestDryRunRejectsPathArgumentThatDetachesQuery(t *testing.T) {
+	resetDestructiveContractState()
+	resetPathValidationState()
+	setOperationMetadata([]cli.Operation{{
+		Name:       "delete-service-account",
+		Method:     "DELETE",
+		PathParams: []*cli.Param{{Name: "id", Type: "string"}},
+	}})
+	viper.Reset()
+	viper.Set("agent-dry-run", true)
+	t.Cleanup(func() {
+		viper.Reset()
+		resetDestructiveContractState()
+		resetPathValidationState()
+	})
+
+	for _, value := range []string{"sa-1#", "sa-1?x=1#", "../sa-1", "sa-1/..", "sa-1%23"} {
+		command := &cobra.Command{Use: "delete-service-account"}
+		command.Flags().Bool("dry-run", false, "Use the API simulation")
+		if err := command.Flags().Set("dry-run", "true"); err != nil {
+			t.Fatal(err)
+		}
+		err := enforceDestructiveConfirmation(command, []string{value})
+		var validationError pathParameterValidationError
+		if !errors.As(err, &validationError) {
+			t.Fatalf("%q: err = %v, want a path validation error", value, err)
+		}
+		if destructiveActionDryRun || destructiveActionName != "" {
+			t.Fatalf("%q: action marked as simulated after rejection", value)
+		}
 	}
 }
