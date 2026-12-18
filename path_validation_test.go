@@ -343,3 +343,22 @@ func TestPathParameterValidationBlocksExecution(t *testing.T) {
 		})
 	}
 }
+
+// Path arguments are substituted into the URI raw, ahead of the query string,
+// so reserved characters and dot segments are rejected for every type.
+func TestValidatePathParametersRejectsMultiSegmentValues(t *testing.T) {
+	for _, declaredType := range []string{"string", "integer"} {
+		t.Cleanup(resetPathValidationState)
+		setOperationPathParameters(ticketOperations(declaredType))
+		for _, value := range []string{"a#", "a?b=1", "a/b", `a\b`, "a%2Fb", ".", "..", "1#"} {
+			err := validatePathParameters(ticketCommand(), []string{value})
+			if err == nil {
+				t.Errorf("%q accepted for a %s parameter", value, declaredType)
+				continue
+			}
+			if got := structuredErrorForExecution(err, 0).Code; got != "USAGE_ERROR" {
+				t.Errorf("%q: code = %s, want USAGE_ERROR", value, got)
+			}
+		}
+	}
+}

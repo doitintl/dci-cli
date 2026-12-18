@@ -342,6 +342,9 @@ func buildOperationRequest(operation cli.Operation, command *cobra.Command, args
 		if index >= len(args) {
 			return nil, fmt.Errorf("missing path parameter %s", param.Name)
 		}
+		if err := pathSegmentError(param, args[index]); err != nil {
+			return nil, err
+		}
 		uri = strings.Replace(uri, "{"+param.Name+"}", args[index], 1)
 	}
 
