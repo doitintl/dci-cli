@@ -120,12 +120,14 @@ func validatePathParameters(command *cobra.Command, args []string) error {
 		if index >= len(args) {
 			break
 		}
-		if err := pathSegmentError(parameter, args[index]); err != nil {
-			return err
-		}
 		elementType, isList := pathParameterElementType(parameter.Type)
 		check, checkable := pathParameterChecks[elementType]
 		if !checkable {
+			// Typed checks below already admit no reserved character, and
+			// keep their recovered-value hints.
+			if err := pathSegmentError(parameter, args[index]); err != nil {
+				return err
+			}
 			continue
 		}
 		value := args[index]
@@ -157,13 +159,13 @@ func validatePathParameters(command *cobra.Command, args []string) error {
 // query or fragment actually sent — a trailing # drops every query flag,
 // the API's dryRun included.
 func pathSegmentError(parameter *cli.Param, value string) error {
-	if value != "." && value != ".." && !strings.ContainsAny(value, `/\?#%`) {
+	if value != "" && value != "." && value != ".." && !strings.ContainsAny(value, `/\?#%`) {
 		return nil
 	}
 	return pathParameterValidationError{
 		argumentName: parameter.OptionName(),
 		value:        value,
-		expectation:  "a single path segment (no /, \\, ?, #, % or dot segment)",
+		expectation:  "a single non-empty path segment (no /, \\, ?, #, % or dot segment)",
 	}
 }
 

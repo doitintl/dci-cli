@@ -292,6 +292,11 @@ func enforceDestructiveConfirmation(command *cobra.Command, args []string) error
 	if err := ensureDestructiveOperations(); err != nil {
 		return fmt.Errorf("load destructive operation metadata: %w", err)
 	}
+	// The pre-run path check fails open without metadata; re-check now that
+	// it is loaded, so a confirmed request targets the resource shown.
+	if err := validatePathParameters(command, args); err != nil {
+		return err
+	}
 	if !isDestructiveCommand(command) {
 		return nil
 	}
