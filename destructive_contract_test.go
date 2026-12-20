@@ -601,3 +601,32 @@ func TestDryRunRejectsPathArgumentThatDetachesQuery(t *testing.T) {
 		}
 	}
 }
+
+// The confirmed path re-checks path arguments once metadata is loaded, so a
+// value that slipped past a metadata-less pre-run check is still refused.
+func TestConfirmedDestructiveCommandRejectsPathArgumentAfterMetadataLoad(t *testing.T) {
+	resetDestructiveContractState()
+	resetPathValidationState()
+	setOperationMetadata([]cli.Operation{{
+		Name:       "delete-service-account",
+		Method:     "DELETE",
+		PathParams: []*cli.Param{{Name: "id", Type: "string"}},
+	}})
+	viper.Reset()
+	viper.Set("agent-confirm-destructive", true)
+	t.Cleanup(func() {
+		viper.Reset()
+		resetDestructiveContractState()
+		resetPathValidationState()
+	})
+
+	command := &cobra.Command{Use: "delete-service-account"}
+	err := enforceDestructiveConfirmation(command, []string{"sa-1#x"})
+	var validationError pathParameterValidationError
+	if !errors.As(err, &validationError) {
+		t.Fatalf("err = %v, want a path validation error", err)
+	}
+	if err := enforceDestructiveConfirmation(command, []string{"sa-1"}); err != nil {
+		t.Fatalf("plain identifier rejected: %v", err)
+	}
+}

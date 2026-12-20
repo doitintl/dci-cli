@@ -68,6 +68,9 @@ func TestValidatePathParametersAcceptsEveryStringValue(t *testing.T) {
 	setOperationPathParameters(ticketOperations("string"))
 
 	for _, testCase := range pathParameterIntegerCases {
+		if testCase.value == "" {
+			continue // an empty segment is rejected for every type
+		}
 		if err := validatePathParameters(ticketCommand(), []string{testCase.value}); err != nil {
 			t.Errorf("%q rejected for a string parameter: %v", testCase.value, err)
 		}
@@ -350,7 +353,7 @@ func TestValidatePathParametersRejectsMultiSegmentValues(t *testing.T) {
 	for _, declaredType := range []string{"string", "integer"} {
 		t.Cleanup(resetPathValidationState)
 		setOperationPathParameters(ticketOperations(declaredType))
-		for _, value := range []string{"a#", "a?b=1", "a/b", `a\b`, "a%2Fb", ".", "..", "1#"} {
+		for _, value := range []string{"", "a#", "a?b=1", "a/b", `a\b`, "a%2Fb", ".", "..", "1#"} {
 			err := validatePathParameters(ticketCommand(), []string{value})
 			if err == nil {
 				t.Errorf("%q accepted for a %s parameter", value, declaredType)
@@ -360,5 +363,17 @@ func TestValidatePathParametersRejectsMultiSegmentValues(t *testing.T) {
 				t.Errorf("%q: code = %s, want USAGE_ERROR", value, got)
 			}
 		}
+	}
+}
+
+// A typed value that also breaks the segment keeps the typed check's
+// recovered-value hint.
+func TestValidatePathParametersKeepsIntegerRecoveryForReservedCharacters(t *testing.T) {
+	t.Cleanup(resetPathValidationState)
+	setOperationPathParameters(ticketOperations("integer"))
+	err := validatePathParameters(ticketCommand(), []string{"#123456"})
+	var validationError pathParameterValidationError
+	if !errors.As(err, &validationError) || validationError.recovered != "123456" {
+		t.Fatalf("err = %#v, want recovered 123456", err)
 	}
 }
