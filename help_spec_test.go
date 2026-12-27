@@ -250,7 +250,7 @@ func TestRefreshSpecCacheUnauthenticatedFetchesThePublicDescription(t *testing.T
 
 // writeServerCAPEM writes server's self-signed certificate as the PEM file
 // apis.json's tls.ca_cert points at, and returns its path.
-func writeServerCAPEM(t *testing.T, dir string, server *httptest.Server) string {
+func writeServerCAPEM(t testing.TB, dir string, server *httptest.Server) string {
 	t.Helper()
 	path := filepath.Join(dir, "ca.pem")
 	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})

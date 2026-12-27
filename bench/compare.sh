@@ -13,12 +13,8 @@ set -eu
 
 BENCHSTAT_VERSION=v0.0.0-20261209194708-331cfee220ce
 COUNT="${COUNT:-6}"
-case "$COUNT" in
-  ''|*[!0-9]*) echo "COUNT must be a positive integer, got '$COUNT'" >&2; exit 2;;
-esac
-if [ "$COUNT" -eq 0 ]; then
-  echo "COUNT must be a positive integer, got '$COUNT'" >&2; exit 2
-fi
+# A non-numeric COUNT makes the test itself fail, so one check covers both.
+[ "$COUNT" -ge 1 ] 2>/dev/null || { echo "COUNT must be a positive integer, got '$COUNT'" >&2; exit 2; }
 
 cd "$(dirname "$0")/.."
 BASE_REF="${1:-$(git merge-base origin/main HEAD)}"
@@ -37,8 +33,7 @@ GOTOOLCHAIN=auto GOBIN="$TMP" go install "golang.org/x/perf/cmd/benchstat@$BENCH
 echo "building head (working tree) and base ($BASE)" >&2
 go test -c -o "$TMP/head.test" .
 mkdir "$TMP/src"
-git archive -o "$TMP/base.tar" "$BASE"
-tar -xf "$TMP/base.tar" -C "$TMP/src"
+git archive "$BASE" | tar -x -C "$TMP/src"
 (cd "$TMP/src" && go test -c -o "$TMP/base.test" .)
 
 run() {

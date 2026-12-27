@@ -8,7 +8,7 @@ package main
 // Unix-only because that hook lives in the Unix-only ai_tui_e2e_test.go.
 
 import (
-	"encoding/pem"
+	"bytes"
 	"fmt"
 	"io"
 	"log"
@@ -67,11 +67,7 @@ func newBenchmarkCLI(b *testing.B) *benchmarkCLI {
 
 	// ca_cert rather than "insecure": the catalog's own spec download honors
 	// only the former.
-	caCert := filepath.Join(home, "ca.pem")
-	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	if err := os.WriteFile(caCert, certificate, 0o600); err != nil {
-		b.Fatal(err)
-	}
+	caCert := writeServerCAPEM(b, home, server)
 	if err := os.MkdirAll(bench.config, 0o700); err != nil {
 		b.Fatal(err)
 	}
@@ -105,7 +101,7 @@ func (bench *benchmarkCLI) run(b *testing.B, cacheDir, want string, args []strin
 	if err != nil {
 		b.Fatalf("dci %s: %v\n%.2000s", strings.Join(args, " "), err, output)
 	}
-	if !strings.Contains(string(output), want) {
+	if !bytes.Contains(output, []byte(want)) {
 		b.Fatalf("dci %s: output is missing %q\n%.2000s", strings.Join(args, " "), want, output)
 	}
 }
@@ -118,7 +114,6 @@ func BenchmarkCLI(b *testing.B) {
 
 	warmCache := b.TempDir()
 	bench.run(b, warmCache, "get-report-results", commandHelp)
-	bench.run(b, warmCache, "", rootHelp)
 
 	for _, command := range []struct {
 		name, want string
@@ -126,6 +121,8 @@ func BenchmarkCLI(b *testing.B) {
 		// The catalog commands download the spec on every run, even with a
 		// warm cache.
 		alwaysFetchesSpec bool
+		// cold gives every iteration an empty cache.
+		cold bool
 	}{
 		{name: "version", want: "version", args: []string{"version"}},
 		{name: "help", want: "Usage", args: rootHelp},
@@ -134,35 +131,27 @@ func BenchmarkCLI(b *testing.B) {
 		{name: "report/warm", want: "Service 99", args: report},
 		{name: "catalog", want: "get-report-results", args: []string{"commands", "--json"}, alwaysFetchesSpec: true},
 		{name: "search", want: "cancel-report-operation", args: []string{"commands", "--search", "cancel a running report"}, alwaysFetchesSpec: true},
+		{name: "command-help/cold", want: "get-report-results", args: commandHelp, cold: true},
+		{name: "report/cold", want: "Service 99", args: report, cold: true},
 	} {
 		b.Run(command.name, func(b *testing.B) {
 			before := bench.specHits.Load()
 			for b.Loop() {
-				bench.run(b, warmCache, command.want, command.args)
+				cache := warmCache
+				if command.cold {
+					b.StopTimer()
+					var err error
+					if cache, err = os.MkdirTemp(bench.home, "cold-*"); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
+				}
+				bench.run(b, cache, command.want, command.args)
 			}
-			if fetched := bench.specHits.Load() - before; fetched > 0 && !command.alwaysFetchesSpec {
+			if fetched := bench.specHits.Load() - before; fetched > 0 && !command.alwaysFetchesSpec && !command.cold {
 				b.Fatalf("%d spec requests with a warm cache, want none", fetched)
 			}
 		})
 	}
 
-	for _, command := range []struct {
-		name, want string
-		args       []string
-	}{
-		{"command-help/cold", "get-report-results", commandHelp},
-		{"report/cold", "Service 99", report},
-	} {
-		b.Run(command.name, func(b *testing.B) {
-			for b.Loop() {
-				b.StopTimer()
-				coldCache, err := os.MkdirTemp(bench.home, "cold-*")
-				if err != nil {
-					b.Fatal(err)
-				}
-				b.StartTimer()
-				bench.run(b, coldCache, command.want, command.args)
-			}
-		})
-	}
 }
