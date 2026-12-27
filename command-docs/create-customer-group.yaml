@@ -13,8 +13,9 @@ examples:
 
 notes: |
   Both `name` and `memberCustomerIds` are required, and the group needs at least one member.
-  Requires the users-manager permission. Creating a group with a name that already exists
-  returns `409`.
+  Creating a group with a name that already exists returns `409`. Customer callers need the Users
+  Manager permission and the Manage Customer Group Access grant on the tenant that owns the
+  customer group.
 
 related:
   [list-customer-groups, get-customer-group, update-customer-group, assign-customer-group-user, delete-customer-group]

@@ -14,8 +14,8 @@ examples:
     command: "dci unassign-customer-group-user <customer-group-id> <user-id> --yes"
 
 notes: |
-  The user keeps their account and role; only the customer-group scope is removed. A group must
-  have no assigned users before `dci delete-customer-group` can delete it. Requires the
-  users-manager permission.
+  The user keeps their account and role. This removes access granted through this assignment.
+  Customer callers need the Users Manager permission and the Manage Customer Group Access grant on
+  the tenant that owns the customer group.
 
 related: [assign-customer-group-user, delete-customer-group, list-customer-groups, list-users]

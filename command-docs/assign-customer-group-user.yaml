@@ -14,7 +14,9 @@ examples:
     command: "dci assign-customer-group-user <customer-group-id> <user-id> && echo assigned"
 
 notes: |
-  A successful assignment returns no body. Once assigned, the user sees only the group's member
-  customers. Requires the users-manager permission.
+  A successful assignment returns no body. The assignment scopes the user's access to the group's
+  member customers alongside any other assigned scopes. Customer callers need the Users Manager
+  permission and the Manage Customer Group Access grant on the tenant that owns the customer
+  group.
 
 related: [unassign-customer-group-user, list-customer-groups, get-customer-group, list-users]

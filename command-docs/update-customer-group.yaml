@@ -16,8 +16,9 @@ examples:
       {"name": "EMEA and UK sales", "memberCustomerIds": ["<customer-id>", "<customer-id>"]}
 
 notes: |
-  Send `name`, `memberCustomerIds`, or both; a field you leave out keeps its value. The
-  membership list replaces the previous one and must keep at least one customer. Requires the
-  users-manager permission.
+  Send `name`, `memberCustomerIds`, or both. A field you leave out keeps its value. The membership
+  list replaces the previous one and must keep at least one customer. Customer callers need the
+  Users Manager permission and the Manage Customer Group Access grant on the tenant that owns the
+  customer group.
 
 related: [get-customer-group, list-customer-groups, create-customer-group, delete-customer-group]
