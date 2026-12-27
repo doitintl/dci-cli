@@ -25,8 +25,9 @@ examples:
 notes: |
   Only `recipients.emails`, `recipients.slackChannels`, and (on a dashboard, report, or
   commitment subscription) `subscriptions` can be changed; the body must carry at least one of
-  `recipients` or `subscriptions`, and `null` is rejected. A recipient array replaces that list,
-  and leaving both lists empty returns `409`.
+  `recipients` or `subscriptions`, and `null` is rejected. A recipient array replaces that list.
+  Clearing both lists returns `409 customers.last_destination` unless the subscription has a
+  Microsoft Teams destination set in the Console. In that case, delivery to Teams continues.
 
   `subscriptions` is the desired set: a type that is new is added, a type left out is removed,
   and a type in both is updated. Each scheduled entry needs `type`, `source`, and a full
