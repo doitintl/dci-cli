@@ -14,7 +14,11 @@ examples:
     command: "dci unassign-customer-group-user <customer-group-id> <user-id> --yes"
 
 notes: |
-  The user keeps their account and role. This removes access granted through this assignment.
+  The user keeps their account and role. Removing this assignment removes the associated scope.
+  If this was the user's last customer-group assignment, including assignments through user groups,
+  they can see all customers in their hierarchy allowed by their other access rules, such as
+  geographic scope.
+
   Customer callers need the Users Manager permission and the Manage Customer Group Access grant on
   the tenant that owns the customer group.
 
