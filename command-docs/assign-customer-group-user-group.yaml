@@ -14,9 +14,9 @@ examples:
     command: "dci assign-customer-group-user-group <customer-group-id> <user-group-id> && echo assigned"
 
 notes: |
-  A successful assignment returns no body. Membership changes in the user group apply without
-  reassigning it: people added to the user group later see only the customer group's member
-  customers too. Requires the users-manager permission.
+  A successful assignment returns no body. The assignment follows user group membership,
+  including users added later. Customer callers need the Users Manager permission and the
+  Manage Customer Group Access grant on the tenant that owns the customer group.
 
 related:
   [

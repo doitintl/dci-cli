@@ -16,7 +16,8 @@ examples:
 notes: |
   The user group and its members keep their accounts and roles; only the customer-group scope
   that came through this user group is removed. Members also assigned individually (see
-  `dci list-customer-group-users`) keep that assignment. Requires the users-manager permission.
+  `dci list-customer-group-users`) keep that assignment. Customer callers need the Users Manager
+  permission and the Manage Customer Group Access grant on the tenant that owns the customer group.
 
 related:
   [

@@ -14,8 +14,9 @@ examples:
 
 notes: |
   User groups come back sorted by user group ID, as `userGroupId` entries. Users assigned
-  individually are listed by `dci list-customer-group-users`. Requires the users-manager
-  permission.
+  individually are listed by `dci list-customer-group-users`. Customer callers need the Users
+  Manager permission and the Manage Customer Group Access grant on the tenant that owns the
+  customer group.
 
 related:
   [
