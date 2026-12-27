@@ -31,7 +31,8 @@ notes: |
   :::tip Dates are epoch milliseconds
   `startPeriod` and `endPeriod` are UTC epoch **milliseconds** (for example
   `1788220800000` is 2026-09-01T00:00:00Z). `amount` is required unless
-  `usePrevSpend` is `true`; `endPeriod` is required for `type: fixed`.
+  `usePrevSpend` is `true`. Omit `amount` when `usePrevSpend` is `true`.
+  `endPeriod` is required for `type: fixed`.
   :::
 
 related: [get-budget, list-budgets, update-budget, delete-budget, list-budget-suggestions]
