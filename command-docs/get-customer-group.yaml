@@ -12,4 +12,8 @@ examples:
   - description: Only the member customer IDs.
     command: "dci get-customer-group <customer-group-id> --fields memberCustomerIds --output json"
 
+notes: |
+  Customer callers need the Users Manager permission and the Manage Customer Group Access grant on
+  the tenant that owns the customer group.
+
 related: [list-customer-groups, update-customer-group, delete-customer-group, assign-customer-group-user]

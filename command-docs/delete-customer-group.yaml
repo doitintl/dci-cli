@@ -11,7 +11,9 @@ examples:
     command: "dci delete-customer-group <customer-group-id> --yes"
 
 notes: |
-  A group that still has users assigned cannot be deleted (`409`): unassign them first with
-  `dci unassign-customer-group-user`. Requires the users-manager permission.
+  A group with assigned users or user groups cannot be deleted (`409`). Remove the assignments
+  with `dci unassign-customer-group-user` and `dci unassign-customer-group-user-group` first.
+  Customer callers need the Users Manager permission and the Manage Customer Group Access grant on
+  the tenant that owns the customer group.
 
 related: [unassign-customer-group-user, list-customer-groups, get-customer-group, create-customer-group]

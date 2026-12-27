@@ -9,9 +9,10 @@ examples:
     command: "dci list-customer-groups --output json"
 
 notes: |
-  Customer groups are named sets of downstream customers in your hierarchy; assigning a user to
-  a group scopes what that user sees to the group's members. Requires the users-manager
-  permission. The whole list comes back in one response, so there is no paging.
+  Customer groups are named sets of downstream customers in your hierarchy. Assign a user to a
+  group to scope their access to its member customers. The whole list comes back in one response,
+  so there is no paging. Customer callers need the Users Manager permission and the Manage
+  Customer Group Access grant on the tenant that owns the customer group.
 
 related:
   [get-customer-group, create-customer-group, update-customer-group, delete-customer-group, assign-customer-group-user]
