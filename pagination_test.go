@@ -159,7 +159,7 @@ func (s *scriptedTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}, nil
 }
 
-func activateAllPages(t *testing.T, boost int) {
+func activateAllPages(t testing.TB, boost int) {
 	t.Helper()
 	viper.Set("all-pages", true)
 	viper.Set("all-pages-boost", boost)
@@ -169,7 +169,7 @@ func activateAllPages(t *testing.T, boost int) {
 	})
 }
 
-func apiGetRequest(t *testing.T) *http.Request {
+func apiGetRequest(t testing.TB) *http.Request {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, "https://api.doit.com/analytics/v1/dimensions", nil)
 	if err != nil {
