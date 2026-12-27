@@ -1,0 +1,68 @@
+name: Benchmarks
+
+# Report only: compares the PR with its base on one runner and writes the
+# result to the job summary. Slowdowns and broken benchmarks never fail the PR.
+on:
+  pull_request:
+    paths:
+      - "**.go"
+      - go.mod
+      - go.sum
+      - "beta/**"
+      - "command-docs/**"
+      - "bench/**"
+      - .github/workflows/benchmarks.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # The PR's merge commit plus its parents: HEAD^1 is the base branch.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Times out before the job does, so a hang is also only a warning.
+      - name: Compare with the base
+        id: compare
+        continue-on-error: true
+        timeout-minutes: 17
+        run: bench/compare.sh HEAD^1 > "$RUNNER_TEMP/benchmarks.txt"
+
+      - name: Write the summary
+        env:
+          OUTCOME: ${{ steps.compare.outcome }}
+        run: |
+          {
+            echo "## CLI benchmarks"
+            echo
+            if [ "$OUTCOME" = "success" ]; then
+              echo "Base compared with this PR. A \`~\` means no significant difference. Shared runners are noisy, so re-run before acting on a small change."
+              echo
+              echo '```text'
+              cat "$RUNNER_TEMP/benchmarks.txt"
+              echo '```'
+            else
+              echo "> [!WARNING]"
+              echo "> The benchmarks did not finish, so there is no comparison. See the \"Compare with the base\" step log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "::warning::The CLI benchmarks did not finish; see the job summary."
+          fi

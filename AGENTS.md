@@ -56,6 +56,7 @@ Routine releases bump the **patch** digit (v2.3.0 → v2.3.1), even when they ca
 - File uploads: `multipart_upload.go` encodes `field: @path` shorthand as `multipart/form-data` for operations whose request body is multipart (today `ingest-datahub-events-csv`) and swaps restish's `Run` for its own from the dci pre-run hook; per-command upload size ceilings live in `uploadSizeLimits`. Design: [MULTIPART-UPLOAD-SPEC.md](MULTIPART-UPLOAD-SPEC.md)
 - TUI end-to-end tests: `ai_tui_e2e_test.go` drives the real binary on a real pty (keystrokes in, rendered frames out), offline and Unix-only. When a session bug is fixed from user feedback, add its keystroke replay there — the file's header documents the harness and its two assertion rules. Run just these with `go test -run TestE2E .`
 - Build config: `.goreleaser.yaml`
+- Benchmarks: `benchmark_test.go` (in-process: rendering, transforms, name matching, pagination, catalog) and `benchmark_cli_test.go` (whole commands, Unix-only), all offline on synthetic data. `bench/compare.sh [base-ref]` compares the working tree with a base revision; `.github/workflows/benchmarks.yml` reports the same comparison on PRs without ever failing them. They load the small embedded beta spec, so they catch code regressions rather than growth of the production API
 - Release workflows: `.github/workflows/release.yml`, `sync-manifests.yml`, `post-release-verify.yml`
 - Package templates: `packaging/`
 
