@@ -376,15 +376,34 @@ export DCI_API_KEY_FILE=/run/secrets/dci-api-key
 dci list-budgets --output json
 ```
 
-`dci` reads the file on every command, so a rotated key takes effect on the next command without restarting anything. Leading and trailing whitespace is ignored, as is the byte-order mark some Windows editors add, and the file can be at most 16 KiB. If `DCI_API_KEY` is also set, it wins and the file isn't read. An empty `DCI_API_KEY_FILE=` counts as unset. If the file can't be read, is empty, or is too large, every command except help, `dci version` and shell completion stops with an error naming `DCI_API_KEY_FILE` (exit code 10). Nothing falls back to your browser login, including those three.
+`dci` reads the file on every command, so a rotated key takes effect on the next command without restarting anything. Leading and trailing whitespace is ignored, as is the byte-order mark some Windows editors add, and the file can be at most 16 KiB. If `DCI_API_KEY` is also set, it wins and the file isn't read. An empty `DCI_API_KEY_FILE=` counts as unset. If the file can't be read, is empty, or is too large, every command except help, `dci version` and shell completion stops with an error naming `DCI_API_KEY_FILE` (exit code 10). Nothing falls back to your browser login, including those three. The one exception is [`dci flextokens`](#ai-hub-hosted-inference): it ignores both variables and always uses your browser login.
 
 ### AI Hub hosted inference
 
 An AI Hub administrator can provide Codex and Claude Code settings that use
-`dci gateway credential`. Both clients share your DCI CLI browser session. When
-you need to sign in, open the link returned by the gateway, or run
-`dci gateway login-url` to print it. After signing in, return to your client
-and retry the request. Restart the client if it still asks you to sign in.
+`dci flextokens credential`. Both clients share your DCI CLI browser session. When
+you need to sign in, the command opens the sign-in page in your browser and waits
+up to a minute for you to finish, so that your client can continue by itself.
+
+If no browser opens or the minute runs out, use the link returned by the gateway,
+or run `dci flextokens login-url` to print it. After signing in, return to your
+client and retry the request. Restart the client if it still asks you to sign in.
+
+The browser opens once per sign-in attempt, even if your client runs the command
+again while you sign in. Two flags of `dci flextokens credential` change this:
+
+- `--no-browser` never opens the browser.
+- `--no-wait` opens the browser but doesn't wait for you to sign in.
+
+Codex stops the command after 5 seconds by default. To let it wait, set
+`timeout_ms = 75000` in the provider's `auth` settings. Otherwise, finish signing
+in and retry the request.
+
+If the browser runs on a different machine, for example because you work over
+SSH, it can't hand the sign-in back. Run `dci login` instead and paste the
+address the browser ends on.
+
+`dci flex` is a shorter alias for `dci flextokens`.
 
 ## Configuration
 

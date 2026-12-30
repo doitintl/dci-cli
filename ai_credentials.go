@@ -421,8 +421,12 @@ func aiDCICacheFromDisk() *viper.Viper {
 // token URL or client is honored, so its refresh token never goes to a
 // token endpoint that did not issue it.
 func aiDCIOAuthParams() map[string]string {
+	return readDCIOAuthParams(aiDCIAPIsConfigPath())
+}
+
+func readDCIOAuthParams(path string) map[string]string {
 	params := map[string]string{}
-	if data, err := os.ReadFile(aiDCIAPIsConfigPath()); err == nil {
+	if data, err := os.ReadFile(path); err == nil {
 		var config struct {
 			DCI struct {
 				Profiles map[string]struct {
@@ -485,14 +489,20 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 	if secret := params["client_secret"]; secret != "" {
 		form.Set("client_secret", secret)
 	}
+	setCustomDCIOAuthParams(form, params)
+	return requestDCIToken(ctx, params["token_url"], form)
+}
+
+// setCustomDCIOAuthParams copies the endpoint params that only this apis.json
+// defines, such as an audience, as restish does.
+func setCustomDCIOAuthParams(form url.Values, params map[string]string) {
 	for k, v := range params {
 		switch k {
 		case "client_id", "client_secret", "scopes", "authorize_url", "token_url", "redirect_url":
 		default:
-			form.Set(k, v) // custom endpoint params, as restish copies them
+			form.Set(k, v)
 		}
 	}
-	return requestDCIToken(ctx, params["token_url"], form)
 }
 
 // dciTokenClient does not follow redirects, which could hand the refresh token

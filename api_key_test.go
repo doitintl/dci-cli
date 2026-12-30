@@ -129,6 +129,8 @@ func TestAPIKeyFailureExemption(t *testing.T) {
 		{args: []string{"dci", "help"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "help", "list-budgets"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "version"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "flextokens", "credential"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "flex", "credential", "--no-wait=true"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--version"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--agent", "--version"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--no-agent=true", "help"}, want: apiKeyExemptCommand},

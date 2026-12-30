@@ -21,7 +21,8 @@ package main
 //     naming DCI_API_KEY_FILE. The exception is an invocation that never
 //     authenticates (help, version, completion; apiKeyFailureExemption): it
 //     runs, but with the failed resolution memoized, so it still sees no
-//     credentials. Nothing ever falls back to the OAuth session or any other
+//     credentials. dci flextokens is exempt too, because it exists to share
+//     the OAuth session. Nothing else falls back to that session or any other
 //     identity: a broken rotation must not turn a service-account job into a
 //     call as whoever last ran dci login.
 //   - Neither the key nor the file's contents ever appear in output.
@@ -118,9 +119,10 @@ const (
 
 // apiKeyFailureExemption classifies os.Args as run() first sees it: before
 // cli.Init (no flag sets exist yet), rewriteHelpFullFlag and normalizeArgs.
-// None of the exempt invocations sends credentials. They still run with the
+// None of the exempt invocations sends an API key: dci flextokens prints the
+// browser session's token whatever these variables say. They still run with the
 // failed resolution memoized, so every credential consumer sees "API key
-// configured, no key" and nothing falls back to the OAuth session.
+// configured, no key" and nothing else falls back to the OAuth session.
 //
 // Without flag sets the scan errs toward failing: a help token counts only
 // when every word before it is a plain word (a command or an operand). After
@@ -150,7 +152,8 @@ func apiKeyFailureExemption(args []string) apiKeyExemption {
 		return apiKeyNotExempt
 	}
 	switch words[0] {
-	case "help", "version", "completion", "__complete", "__completeNoDesc":
+	case "help", "version", "completion", "__complete", "__completeNoDesc",
+		"flextokens", "flex", gatewayListenerCommand:
 		return apiKeyExemptCommand
 	case "--version":
 		if len(words) == 1 {
