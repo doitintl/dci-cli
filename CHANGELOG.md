@@ -26,6 +26,33 @@ latest version, run `dci update`, or see
 [install and update](https://help.doit.com/docs/cli#download-and-install) in
 the CLI guide.
 
+## v2.9.2 — December 30, 2026
+
+### New
+
+- `dci flextokens` signs Codex and Claude Code in to AI Hub hosted inference
+  with your DCI browser session. If you need to sign in,
+  `dci flextokens credential` opens your browser and waits up to a minute for
+  you to finish.
+
+### Improved
+
+- `--help` for the customer group commands now names the permissions you
+  need, and explains what a user can see after you remove their last
+  customer group.
+- The `dci update-annotation --help` examples now include `content`, which
+  the API requires when updating an annotation.
+
+### Fixed
+
+- Commands now reject an ID that contains `/`, `\`, `?`, `#` or `%`. Such an
+  ID could change the request that was sent, and with `--dry-run` it could
+  make a delete command delete for real.
+- Running a command with `DCI_API_KEY` set no longer replaces your saved
+  browser sign-in.
+- Logging out or switching accounts while `dci ai` renews your session is now
+  much less likely to be undone by the renewal.
+
 ## v2.9.1 — December 17, 2026
 
 ### New
