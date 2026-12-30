@@ -1,0 +1,52 @@
+command: create-attribute-attribution-set
+
+examples:
+  - description: Check a new attribution without saving it.
+    command: "dci create-attribute-attribution-set --dry-run < attribution.json"
+    output: |
+      # attribution.json: Compute Engine cost by the value of its team tag.
+      # startDate can be at most 7 days before today (UTC).
+      {"name": "Compute Engine by team",
+       "description": "",
+       "rule": {
+         "state": "etl-ready",
+         "dateRange": {"startDate": "<yyyy-mm-dd>"},
+         "scope": [],
+         "billingFiltersByBucket": [{
+           "bucket": {"by": "service_description", "value": "Compute Engine"},
+           "billingConditions": [{
+             "if": {"var": {"field": "service_tags", "subField": "team"}, "operator": "exists", "values": []},
+             "then": {"type": "take_value_of", "var": {"field": "service_tags", "subField": "team"}}}],
+           "sensorConditions": [],
+           "remaining": {"then": "unattributed"}}]}}
+  - description: Create it; every real call needs a new idempotency key.
+    command: 'dci create-attribute-attribution-set --idempotency-key "$(uuidgen)" < attribution.json'
+    output: >-
+      The new `attributionSetId` and `ruleId`. Run
+      `dci sync-attribute-attribution-set` with the `attributionSetId` to apply the rules to cost.
+  - description: Create it and keep the ID for a script.
+    command: >-
+      dci create-attribute-attribution-set --idempotency-key "$(uuidgen)" --output json < attribution.json
+      | jq -r .attributionSetId
+
+notes: |
+  Creating an attribution does not change any cost. Rules saved with `state: etl-ready` are used
+  only after `dci sync-attribute-attribution-set`. A `ui-draft` is never used for cost: save the
+  rules again as `etl-ready` with `dci create-attribute-attribution-set-version`, then sync.
+
+  The name must differ from every other attribution's name, ignoring case; otherwise the call
+  returns `409`. `scope: []` covers all cost. Within a bucket, the first condition that matches
+  a cost line decides its value.
+
+  `--dry-run` runs the API's own checks and saves nothing. The CLI supplies the idempotency key
+  for dry runs. Requires an Attribute editor or admin role.
+
+related:
+  [
+    sync-attribute-attribution-set,
+    create-attribute-attribution-set-version,
+    list-attribute-attribution-sets,
+    delete-attribute-attribution-set,
+  ]
+
+keywords: [attribution center, cost attribution, chargeback, showback, allocate cost]

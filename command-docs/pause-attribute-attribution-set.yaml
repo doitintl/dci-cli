@@ -1,0 +1,22 @@
+command: pause-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Check that the attribution can be paused, without pausing it.
+    command: "dci pause-attribute-attribution-set <attribution-set-id> --dry-run"
+  - description: Pause it; every real call needs a new idempotency key.
+    command: 'dci pause-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)"'
+    output: Exit code 0 and no output.
+
+notes: |
+  The nightly data load skips a paused attribution. Its existing cost stays in Cloud Analytics and
+  it stays in `dci list-attribute-attribution-sets`. Only a published (`etl-ready`) attribution
+  can be paused; a draft or an already paused one returns `409`. Requires an Attribute editor or
+  admin role.
+
+related: [resume-attribute-attribution-set, get-attribute-attribution-set, delete-attribute-attribution-set]
+
+keywords: [stop, disable]

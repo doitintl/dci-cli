@@ -1,0 +1,48 @@
+command: create-attribute-attribution-set-version
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Check the new rules without saving them.
+    command: "dci create-attribute-attribution-set-version <attribution-set-id> --dry-run < rules.json"
+    output: |
+      # rules.json has the whole rule set; startDate can be at most 7 days before today (UTC)
+      {"rule": {
+         "state": "etl-ready",
+         "dateRange": {"startDate": "<yyyy-mm-dd>"},
+         "scope": [],
+         "billingFiltersByBucket": [{
+           "bucket": {"by": "service_description", "value": "Compute Engine"},
+           "billingConditions": [{
+             "if": {"var": {"field": "service_tags", "subField": "team"}, "operator": "exists", "values": []},
+             "then": {"type": "take_value_of", "var": {"field": "service_tags", "subField": "team"}}}],
+           "sensorConditions": [],
+           "remaining": {"then": "evenly"}}]}}
+  - description: Save them; every real call needs a new idempotency key.
+    command: 'dci create-attribute-attribution-set-version <attribution-set-id> --idempotency-key "$(uuidgen)" < rules.json'
+    output: >-
+      The `ruleId` of the new version. Run `dci sync-attribute-attribution-set` to apply it to cost.
+
+notes: |
+  Send the whole rule set: the new version replaces the previous one from
+  `rule.dateRange.startDate`. Saving with `state: ui-draft` stores a draft, which replaces an
+  older draft and is never used for cost.
+
+  To start from the current rules, copy `rule` from
+  `dci get-attribute-attribution-set <attribution-set-id> --output json`. Keep only `state`,
+  `dateRange`, `scope` and `billingFiltersByBucket`, and update `startDate`.
+
+  Cost keeps the previous rules until you run `dci sync-attribute-attribution-set`. A paused
+  attribution rejects an `etl-ready` version with `409`; run
+  `dci resume-attribute-attribution-set` first. To change only the name or description, use
+  `dci update-attribute-attribution-set`. Requires an Attribute editor or admin role.
+
+related:
+  [
+    get-attribute-attribution-set,
+    sync-attribute-attribution-set,
+    list-attribute-attribution-set-versions,
+    discard-attribute-attribution-set-version,
+  ]

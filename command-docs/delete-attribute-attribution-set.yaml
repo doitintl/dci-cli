@@ -1,0 +1,29 @@
+command: delete-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Check that the attribution can be deleted, without deleting it.
+    command: "dci delete-attribute-attribution-set <attribution-set-id> --dry-run"
+  - description: Delete it without a prompt, for scripts and CI (interactive terminals ask first).
+    command: 'dci delete-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)" --yes'
+    output: Exit code 0 and no output; `dci list-attribute-attribution-sets` no longer lists the attribution.
+
+notes: |
+  Deletes the attribution with all its rule versions and its report table, so its cost no longer
+  appears in Cloud Analytics. To stop loading new data but keep the existing cost, use
+  `dci pause-attribute-attribution-set` instead.
+
+  An unknown or already deleted ID also succeeds, so check the ID first. If the call returns
+  `502` with `attribute.table_not_dropped`, the attribution is deleted but its report table is
+  not: run the same command again. Requires an Attribute editor or admin role.
+
+related:
+  [
+    pause-attribute-attribution-set,
+    discard-attribute-attribution-set-version,
+    list-attribute-attribution-sets,
+    list-attribute-attribution-audit-log,
+  ]

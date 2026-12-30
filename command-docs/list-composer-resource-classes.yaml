@@ -1,0 +1,18 @@
+command: list-composer-resource-classes
+
+examples:
+  - description: The resource types a Composer recipe can check on AWS.
+    command: "dci list-composer-resource-classes --provider aws --all"
+  - description: Find a resource type by name.
+    command: "dci list-composer-resource-classes --all --search bucket"
+  - description: Just the names, one per line, for scripts.
+    command: "dci list-composer-resource-classes --provider gcp --all --output json | jq -r '.items[].resourceClass'"
+
+notes: |
+  Pass a `resourceClass` to `dci get-composer-resource-class-schema` to see what a recipe can check
+  on it. Without `--all`, the command returns one page of up to 50 resource classes;
+  `--max-results` raises that to 100.
+
+related: [get-composer-resource-class-schema, create-composer-recipe, list-composer-recipes]
+
+keywords: [cloud insights, resource types]

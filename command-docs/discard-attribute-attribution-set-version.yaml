@@ -1,0 +1,25 @@
+command: discard-attribute-attribution-set-version
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+  ruleId: >-
+    The `ruleId` of a draft (`ui-draft`) version, as shown by
+    `dci list-attribute-attribution-set-versions`.
+
+examples:
+  - description: Check that the draft can be discarded, without discarding it.
+    command: "dci discard-attribute-attribution-set-version <attribution-set-id> <rule-id> --dry-run"
+  - description: Discard it without a prompt, for scripts and CI (interactive terminals ask first).
+    command: 'dci discard-attribute-attribution-set-version <attribution-set-id> <rule-id> --idempotency-key "$(uuidgen)" --yes'
+    output: >-
+      Exit code 0 and no output; `dci list-attribute-attribution-set-versions` no longer lists the draft.
+
+notes: |
+  Only drafts can be discarded; a published version returns `409`. Discarding a draft that no
+  longer exists succeeds. Requires an Attribute editor or admin role.
+
+related:
+  [list-attribute-attribution-set-versions, create-attribute-attribution-set-version, delete-attribute-attribution-set]
+
+keywords: [draft]

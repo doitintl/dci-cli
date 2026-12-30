@@ -1,0 +1,24 @@
+command: list-attribute-attribution-audit-log
+
+examples:
+  - description: The latest changes to your attributions, newest first.
+    command: "dci list-attribute-attribution-audit-log --limit 20"
+  - description: Who changed what and when, one line per change.
+    command: >-
+      dci list-attribute-attribution-audit-log --output json
+      | jq -r '.entries[] | [.changedAt, .changedBy, .action, .attributionSetName] | @tsv'
+  - description: The next page; pass the response's `nextCursor` as `--after`.
+    command: "dci list-attribute-attribution-audit-log --limit 20 --after <next-cursor>"
+
+notes: |
+  Each entry has the rules before and after the change, in `oldAttributionRule` and
+  `newAttributionRule`. Deleted attributions keep their entries. Changes made by a service account
+  show `service@doit.com` in `changedBy`.
+
+  The API pages with its own cursor (`--limit` 1 to 200, default 100, then `nextCursor` back as
+  `--after`). No `nextCursor` means the last page. Don't use `--all` or `--search` here: dci can't
+  follow this cursor yet and may return repeated rows or fail.
+
+related: [list-attribute-attribution-sets, list-attribute-attribution-set-versions, get-attribute-attribution-set]
+
+keywords: [history, who changed, attribution center]

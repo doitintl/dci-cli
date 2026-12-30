@@ -1,0 +1,50 @@
+command: create-composer-recipe
+
+examples:
+  - description: Check a recipe without saving it.
+    command: "dci create-composer-recipe --dry-run --output json < recipe.json"
+    output: |
+      # recipe.json; the response has `valid`, `errors` and `warnings`
+      {"recipe": {
+         "title": "Running EC2 instances that still allow IMDSv1",
+         "severity": "high",
+         "pillar": ["Security"],
+         "remediationSteps": "Set the instance metadata option HttpTokens to required.",
+         "issuedResource": "instance",
+         "query": {"instance": {
+           "id": "instance",
+           "title": "EC2 instance",
+           "resourceClass": "awsEC2Instance",
+           "filtersGroups": {"id": 0, "operator": "and"},
+           "properties": {
+             "EC2-describeInstances.Reservations[item].Instances[item]/MetadataOptions.HttpTokens": {
+               "group": 0,
+               "conditions": [[{"negate": false, "operator": "=", "value": "optional"}]]}}}}}}
+  - description: List only what has to be fixed.
+    command: "dci create-composer-recipe --dry-run --output json < recipe.json | jq '.errors[] | {path, message}'"
+  - description: Save the recipe once the dry run returns `valid` as true.
+    command: "dci create-composer-recipe < recipe.json"
+    output: The new `recipeId`. The recipe runs on the next scan of your cloud accounts.
+
+notes: |
+  Find a resource class with `dci list-composer-resource-classes`, then copy the property,
+  relation and metric keys from `dci get-composer-resource-class-schema`.
+
+  A dry run exits with code 0 even when the recipe is invalid, so check `valid`. Don't save the
+  same recipe twice: a repeat within 5 minutes returns `409`, and after that it is not blocked. If
+  saving returns `502` with `composer-api.save_outcome_unknown`, check the DoiT Console before you
+  try again.
+
+  `dci list-composer-recipes` shows the recipe only once it has results. Update or delete recipes
+  in the DoiT Console. Saving needs the Cloud Insights Manager permission and a user's
+  credentials; service accounts can only do dry runs. Requires Composer in your plan.
+
+related:
+  [
+    list-composer-resource-classes,
+    get-composer-resource-class-schema,
+    list-composer-recipes,
+    list-composer-recipe-results,
+  ]
+
+keywords: [cloud insights, custom check, custom insight]

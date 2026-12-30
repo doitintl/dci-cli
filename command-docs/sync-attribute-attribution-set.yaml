@@ -1,0 +1,32 @@
+command: sync-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Check that the attribution can be synced, without starting the data load.
+    command: "dci sync-attribute-attribution-set <attribution-set-id> --dry-run"
+  - description: Apply the published rules to cost; every real call needs a new idempotency key.
+    command: 'dci sync-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)"'
+    output: Exit code 0 and no output. The data load has started, not finished.
+
+notes: |
+  Run this after `dci create-attribute-attribution-set` or
+  `dci create-attribute-attribution-set-version`: new rules are not used for cost until then. It
+  loads the days the published version covers, at most 7 days back and up to yesterday. The
+  nightly load adds new days after that. The new cost appears in Cloud Analytics when the load
+  ends.
+
+  An attribution that has only drafts, or is paused, returns `409` with
+  `attribute.not_etl_ready`. Requires an Attribute editor or admin role.
+
+related:
+  [
+    create-attribute-attribution-set,
+    create-attribute-attribution-set-version,
+    resume-attribute-attribution-set,
+    create-report,
+  ]
+
+keywords: [apply rules, publish, backfill]

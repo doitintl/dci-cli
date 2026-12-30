@@ -1,0 +1,21 @@
+command: resume-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Check that the attribution can be resumed, without resuming it.
+    command: "dci resume-attribute-attribution-set <attribution-set-id> --dry-run"
+  - description: Resume it; every real call needs a new idempotency key.
+    command: 'dci resume-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)"'
+    output: Exit code 0 and no output. The next nightly data load uses the attribution's rules again.
+
+notes: |
+  The days it was paused are not filled in. Run `dci sync-attribute-attribution-set` afterwards to
+  load recent days, at most 7 days back. An attribution that is not paused returns `409`. Requires
+  an Attribute editor or admin role.
+
+related: [pause-attribute-attribution-set, sync-attribute-attribution-set, get-attribute-attribution-set]
+
+keywords: [unpause, restart, enable]
