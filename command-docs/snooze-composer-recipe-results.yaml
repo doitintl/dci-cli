@@ -7,11 +7,12 @@ arguments:
 examples:
   - description: Snooze two findings until a date.
     command: >-
-      dci snooze-composer-recipe-results <recipe-id> resultIds: [1001, 1002],
-      reason: "Accepted until the bucket migration is finished", until: "2027-03-31T00:00:00Z"
+      dci snooze-composer-recipe-results <recipe-id> 'resultIds: [1001, 1002],
+      reason: "Accepted until the bucket migration is finished", until: "2027-03-31T00:00:00Z"'
     output: "`resultCount`, the number of findings the call applied to."
   - description: Snooze a finding with no end date.
-    command: 'dci snooze-composer-recipe-results <recipe-id> resultIds: [1001], reason: "Accepted risk"'
+    command: >-
+      dci snooze-composer-recipe-results <recipe-id> 'resultIds: [1001], reason: "Accepted risk"'
 
 notes: |
   Get the result IDs from `dci list-composer-recipe-results`; one call takes 1 to 100 of them. If

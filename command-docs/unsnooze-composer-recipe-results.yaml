@@ -6,10 +6,10 @@ arguments:
 
 examples:
   - description: End the snooze on one finding.
-    command: "dci unsnooze-composer-recipe-results <recipe-id> resultIds: [1001]"
+    command: "dci unsnooze-composer-recipe-results <recipe-id> 'resultIds: [1001]'"
     output: "`resultCount`, the number of findings the call applied to."
   - description: End it on several findings of the same recipe.
-    command: "dci unsnooze-composer-recipe-results <recipe-id> resultIds: [1001, 1002]"
+    command: "dci unsnooze-composer-recipe-results <recipe-id> 'resultIds: [1001, 1002]'"
 
 notes: |
   Clears the snooze reason and end date; findings that are not resolved count as active again.
