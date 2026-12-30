@@ -205,11 +205,21 @@ func execLoginRunSuggestion() {
 	os.Exit(1)
 }
 
+func renderLoginErrorPage(errName, details string) string {
+	// Single pass so a value containing a placeholder token (e.g.
+	// error=$DETAILS) can never hijack the other substitution.
+	return strings.NewReplacer(
+		"$ERROR", html.EscapeString(errName),
+		"$DETAILS", html.EscapeString(details),
+	).Replace(loginErrorHTML)
+}
+
 // loginCallbackHandler answers the OAuth redirect on the local server: it
 // serves the branded HTML and sends the `code` query param (or "" on an
 // OAuth error) over the channel.
 type loginCallbackHandler struct {
-	c chan string
+	c    chan string
+	path string // of the redirect URL
 }
 
 func (h loginCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -218,17 +228,18 @@ func (h loginCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Only the Console's redirect may end this login. Others can still arrive,
+	// such as a sign-in finished in the browser tab of a dci flextokens listener
+	// that this login took the port from, or a helper that calls that listener.
+	if r.Method != http.MethodGet || strings.Trim(r.URL.Path, "/") != strings.Trim(h.path, "/") {
+		http.Error(w, "This DCI sign-in link is no longer valid. Finish the newer sign-in instead.", http.StatusNotFound)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/html")
 
 	if errName := r.URL.Query().Get("error"); errName != "" {
-		details := r.URL.Query().Get("error_description")
-		// Single pass so a value containing a placeholder token (e.g.
-		// error=$DETAILS) can never hijack the other substitution.
-		rendered := strings.NewReplacer(
-			"$ERROR", html.EscapeString(errName),
-			"$DETAILS", html.EscapeString(details),
-		).Replace(loginErrorHTML)
-		_, _ = w.Write([]byte(rendered))
+		_, _ = w.Write([]byte(renderLoginErrorPage(errName, r.URL.Query().Get("error_description"))))
 		h.c <- ""
 		return
 	}
@@ -475,6 +486,21 @@ func (loginError headlessLoginError) StructuredError() structuredError {
 	}
 }
 
+// listenForLogin binds the callback address. A dci flextokens sign-in may hold
+// it from the background, where the user cannot see or cancel it, so the
+// login they just asked for takes over.
+func listenForLogin(address string) (net.Listener, error) {
+	listener, err := net.Listen("tcp", address)
+	if err == nil || !strings.HasSuffix(address, gatewayPort) || !stopGatewayLogin(realCacheDir()) {
+		return listener, err
+	}
+	for deadline := time.Now().Add(2 * time.Second); err != nil && time.Now().Before(deadline); {
+		time.Sleep(25 * time.Millisecond)
+		listener, err = net.Listen("tcp", address)
+	}
+	return listener, err
+}
+
 // Token generates a new token using an authorization code.
 func (ac *authorizationCodeTokenSource) Token() (*oauth2.Token, error) {
 	// Headless guard: everything below needs a human to complete the browser
@@ -538,15 +564,13 @@ func (ac *authorizationCodeTokenSource) Token() (*oauth2.Token, error) {
 
 	// Run server before opening the user's browser so we are ready for any redirect.
 	codeChan := make(chan string)
-	handler := loginCallbackHandler{
-		c: codeChan,
-	}
 
 	// strip protocol prefix from configured redirect url for local webserver
 	u, err := url.Parse(ac.getRedirectURL())
 	if err != nil {
 		panic(err)
 	}
+	handler := loginCallbackHandler{c: codeChan, path: u.Path}
 	redirectServer := fmt.Sprintf("%s:%s", u.Hostname(), u.Port())
 
 	s := &http.Server{
@@ -568,7 +592,7 @@ func (ac *authorizationCodeTokenSource) Token() (*oauth2.Token, error) {
 	// browser's redirect would land on IT — showing its success page while it
 	// redeems the code against its own PKCE verifier — so this login could
 	// never complete, not even by pasting.
-	listener, err := net.Listen("tcp", redirectServer)
+	listener, err := listenForLogin(redirectServer)
 	if err != nil {
 		return nil, fmt.Errorf("cannot start the sign-in callback on %s — another dci login may still be waiting; cancel it (Ctrl-C in its terminal) and try again: %w", redirectServer, err)
 	}

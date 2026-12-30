@@ -52,7 +52,7 @@ func newScriptedExecutor(t *testing.T, runner *scriptedRunner) *aiToolExecutor {
 func TestAIRunCommandDenyList(t *testing.T) {
 	runner := &scriptedRunner{}
 	executor := newScriptedExecutor(t, runner)
-	for _, denied := range []string{"ai", "login", "logout", "update", "completion"} {
+	for _, denied := range []string{"ai", "login", "logout", "update", "completion", "flextokens", "flex"} {
 		outcome := executor.RunCommand(context.Background(), aiRunCommandInput{Argv: []string{denied}}, false)
 		if !outcome.IsError || !strings.Contains(outcome.Data, "COMMAND_NOT_ALLOWED") {
 			t.Fatalf("%s not denied: %+v", denied, outcome)
