@@ -51,14 +51,16 @@ func aiToolTimeoutFor(argv []string) time.Duration {
 }
 
 // aiDeniedCommands are argv[0] values run_dci_command refuses: they open
-// browsers, mutate the binary, or recurse into the session. The model is told
-// to ask the user instead.
+// browsers, print credentials, mutate the binary, or recurse into the session.
+// The model is told to ask the user instead.
 var aiDeniedCommands = map[string]string{
 	"ai":         "the session cannot recurse into itself",
 	"login":      "login opens a browser OAuth flow — ask the user to run dci login themselves",
 	"logout":     "logout drops the user's credentials — ask the user to run it themselves",
 	"update":     "self-update replaces the binary — ask the user to run dci update themselves",
 	"completion": "shell completion scripts are not useful to you",
+	"flextokens": "flextokens prints the user's access token",
+	"flex":       "flex prints the user's access token",
 }
 
 // aiSessionChildEnvName marks a child the AI session spawned (a model tool

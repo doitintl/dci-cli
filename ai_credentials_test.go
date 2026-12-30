@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -551,7 +552,7 @@ func TestAIDCIBearerRefresh(t *testing.T) {
 		fallback := fakeTokenEndpoint(t, func(w http.ResponseWriter, r *http.Request) {})
 		custom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = r.ParseForm()
-			if r.Form.Get("client_id") != "custom-client" || r.Form.Get("audience") != "dci" {
+			if r.Form.Get("client_id") != "custom-client" || r.Form.Get("client_secret") != "custom-secret" || r.Form.Get("audience") != "dci" {
 				t.Errorf("refresh form = %v", r.Form)
 			}
 			fmt.Fprint(w, `{"access_token":"custom-bearer","expires_in":3600}`)
@@ -559,7 +560,7 @@ func TestAIDCIBearerRefresh(t *testing.T) {
 		defer custom.Close()
 		apis := map[string]any{"dci": map[string]any{"profiles": map[string]any{"default": map[string]any{"auth": map[string]any{
 			"name":   "oauth-authorization-code",
-			"params": map[string]string{"client_id": "custom-client", "token_url": custom.URL, "audience": "dci"},
+			"params": map[string]string{"client_id": "custom-client", "client_secret": "custom-secret", "token_url": custom.URL, "audience": "dci"},
 		}}}}}
 		data, _ := json.Marshal(apis)
 		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "apis.json"), data, 0o600); err != nil {
@@ -574,10 +575,6 @@ func TestAIDCIBearerRefresh(t *testing.T) {
 	t.Run("DCI_API_KEY is never refreshed", func(t *testing.T) {
 		seedCacheFile(t, map[string]any{"token": "x"})
 		t.Setenv(apiKeyEnvName, "api-key-token")
-		oldProfile := viper.GetString("rsh-profile")
-		viper.Set("rsh-profile", "default") // restish's default; unset in tests
-		t.Cleanup(func() { viper.Set("rsh-profile", oldProfile) })
-		applyAPIKeyAuth()
 		calls := fakeTokenEndpoint(t, func(w http.ResponseWriter, r *http.Request) {})
 		got, err := aiDCIBearer(context.Background())
 		if err != nil || got != "api-key-token" || *calls != 0 {
@@ -610,4 +607,96 @@ func TestAIDCIBearerRefresh(t *testing.T) {
 			t.Fatalf("got %q, err %v, refresh calls %d", got, err, *calls)
 		}
 	})
+}
+
+// A response that arrives after the session changed on disk must not bring the
+// old session back.
+func TestRenewDCISessionYieldsToAChangedSession(t *testing.T) {
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	expired := map[string]any{"token": "old", "expires": past, "refresh": "old-refresh", "type": "Bearer"}
+	for name, tt := range map[string]struct {
+		now  map[string]any
+		want string
+	}{
+		"logout":                              {map[string]any{"token": "", "refresh": ""}, ""},
+		"API key saved by an earlier version": {map[string]any{"token": "api-key", "expires": time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)}, ""},
+		"another account":                     {map[string]any{"token": "other", "expires": future, "refresh": "other-refresh"}, "other"},
+	} {
+		for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+			t.Run(fmt.Sprint(name, " ", status), func(t *testing.T) {
+				path := seedCacheFile(t, expired)
+				fakeTokenEndpoint(t, func(w http.ResponseWriter, _ *http.Request) {
+					writeCacheFile(t, path, tt.now)
+					w.WriteHeader(status)
+					fmt.Fprint(w, `{"access_token":"renewed-old","expires_in":3600}`)
+				})
+				got, err := aiDCIBearer(context.Background())
+				if err != nil || got != tt.want {
+					t.Errorf("got %q, err %v, want %q", got, err, tt.want)
+				}
+				cache, err := readDCICache(path)
+				if err != nil || cache.GetString(aiDCICacheKey+".token") != tt.want {
+					t.Errorf("cache holds %q, err %v, want %q", cache.GetString(aiDCICacheKey+".token"), err, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestRequestDCITokenRejectsUnusableTokens(t *testing.T) {
+	for name, payload := range map[string]string{
+		"already expired": `{"access_token":"example","expiry":"2020-01-01T00:00:00Z"}`,
+		"no lifetime":     `{"access_token":"example"}`,
+		"line break":      `{"access_token":"exam\nple","expires_in":3600}`,
+		"control byte":    `{"access_token":"exam\u0000ple","expires_in":3600}`,
+		"no-break space":  `{"access_token":"exam\u00a0ple","expires_in":3600}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeTokenEndpoint(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, payload) })
+			if token, err := requestDCIToken(context.Background(), dciOAuthTokenURL, url.Values{}); err == nil {
+				t.Errorf("accepted %+v", token)
+			}
+		})
+	}
+}
+
+func TestRequestDCITokenDoesNotFollowRedirects(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the request was forwarded to another host")
+		fmt.Fprint(w, `{"access_token":"example","expires_in":3600}`)
+	}))
+	defer other.Close()
+	fakeTokenEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	})
+	if _, err := requestDCIToken(context.Background(), dciOAuthTokenURL, url.Values{"refresh_token": {"example"}}); err == nil {
+		t.Error("a redirect counted as a token response")
+	}
+}
+
+// Only a refused refresh token means that the user has to sign in again.
+func TestRequestDCITokenTellsExpiredSessionsFromOtherErrors(t *testing.T) {
+	for _, tt := range []struct {
+		status  int
+		payload string
+		expired bool
+	}{
+		{http.StatusBadRequest, `{"error":"invalid_grant"}`, true},
+		{http.StatusUnauthorized, "", true},
+		{http.StatusUnauthorized, `{"error":"invalid_client"}`, false},
+		{http.StatusForbidden, "", false},
+		{http.StatusNotFound, "", false},
+		{http.StatusTooManyRequests, "", false},
+	} {
+		t.Run(fmt.Sprint(tt.status, tt.payload), func(t *testing.T) {
+			fakeTokenEndpoint(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.payload)
+			})
+			_, err := requestDCIToken(context.Background(), dciOAuthTokenURL, url.Values{})
+			if err == nil || errors.Is(err, errAIDCISessionExpired) != tt.expired {
+				t.Errorf("err = %v, want an expired session: %v", err, tt.expired)
+			}
+		})
+	}
 }

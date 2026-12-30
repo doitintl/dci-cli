@@ -129,6 +129,8 @@ func TestAPIKeyFailureExemption(t *testing.T) {
 		{args: []string{"dci", "help"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "help", "list-budgets"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "version"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "flextokens", "credential"}, want: apiKeyExemptCommand},
+		{args: []string{"dci", "flex", "credential", "--no-wait=true"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--version"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--agent", "--version"}, want: apiKeyExemptCommand},
 		{args: []string{"dci", "--no-agent=true", "help"}, want: apiKeyExemptCommand},
@@ -386,10 +388,6 @@ func TestAPIKeyConsumersUseFileKey(t *testing.T) {
 	t.Cleanup(func() { viper.Set("rsh-profile", previousProfile) })
 	useAPIKeyTestEnv(t, "", writeAPIKeyTestFile(t, apiKeyTestFileKey+"\n"))
 
-	applyAPIKeyAuth()
-	if token := cli.Cache.GetString("dci:default.token"); token != "" {
-		t.Fatal("file key must not be copied to the persistent cache")
-	}
 	if source := authSource(); source != "API key (DCI_API_KEY_FILE)" {
 		t.Fatalf("authSource() = %q", source)
 	}

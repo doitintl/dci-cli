@@ -522,6 +522,12 @@ func applyAPIBaseOverride(realConfigDir string, args []string) (cleanup func()) 
 	for _, f := range survivingLocalStateFiles {
 		data, err := os.ReadFile(filepath.Join(f.realDir(), f.name))
 		if err != nil {
+			if f.name == "cache.json" {
+				// restish creates this blank cache in the temp dir. Copying it
+				// back would erase a session that another process, such as the
+				// dci flextokens listener, saves in the meantime.
+				originals[f.name] = []byte("{}")
+			}
 			continue // absence just means less to carry over, not an error
 		}
 		originals[f.name] = data
@@ -678,13 +684,6 @@ func printFirstRunOnboarding(configured bool) {
 }
 
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "gateway" || os.Args[1] == "__gateway-login") {
-		if err := runGatewayCommand(os.Args[1:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
 	os.Exit(run())
 }
 
@@ -795,8 +794,11 @@ func run() (exitCode int) {
 	// renderer below, and --output-file redirects what they do write.
 	installRawBodyOutputGuard()
 	registerAgentFlags()
-	printFirstRunOnboarding(configured)
-	maybeHintAgentMode()
+	quiet := isGatewayInvocation(os.Args)
+	if !quiet {
+		printFirstRunOnboarding(configured)
+		maybeHintAgentMode()
+	}
 
 	cli.AddLoader(openapi.New())
 	cli.AddAuth("oauth-authorization-code", &authorizationCodeHandler{})
@@ -818,7 +820,6 @@ func run() (exitCode int) {
 	viper.Set("rsh-header", []string{"user-agent:" + buildUserAgent(agentUAMode)})
 
 	cli.Load("dci", cli.Root)
-	applyAPIKeyAuth()
 	brandRootCommand()
 	brandDCIRootCommand()
 	registerStatusCommands(configDir)
@@ -829,6 +830,7 @@ func run() (exitCode int) {
 	registerUpdateRefreshCommand(configDir)
 	registerVersionCommand()
 	registerDocsCommand()
+	registerGatewayCommand()
 	registerOpenCommand(configDir)
 	registerNameRefreshCommand(configDir)
 	registerSkillCommands()
@@ -898,7 +900,7 @@ func run() (exitCode int) {
 		code = exitServer
 	}
 	maybeHintDoerContext(code, cli.GetLastStatus(), configDir)
-	if code == 0 {
+	if code == 0 && !quiet {
 		// Success only: failure stderr must stay a single parseable envelope.
 		maybeAgentOnboardingHint(configDir)
 	}
@@ -1976,25 +1978,6 @@ func registerVersionCommand() {
 	})
 }
 
-// applyAPIKeyAuth preserves the existing DCI_API_KEY cache path. A file
-// credential is applied by authorizationCodeHandler instead: spec and help
-// refreshes write the restish cache, so putting the mounted secret there
-// would create a second on-disk copy and could defeat rotation.
-func applyAPIKeyAuth() {
-	resolution := currentAPIKey()
-	apiKey := resolution.key
-	if resolution.source != apiKeyEnvName || apiKey == "" {
-		return
-	}
-
-	profile := viper.GetString("rsh-profile")
-	key := "dci:" + profile
-	cli.Cache.Set(key+".token", apiKey)
-	cli.Cache.Set(key+".type", "Bearer")
-	cli.Cache.Set(key+".expires", "9999-12-31T23:59:59Z")
-	cli.Cache.Set(key+".refresh", "")
-}
-
 func authSource() string {
 	if apiKey := currentAPIKey(); apiKey.configured() {
 		return "API key (" + apiKey.source + ")"
@@ -2069,8 +2052,8 @@ type dciTokenClaims struct {
 }
 
 func cachedTokenClaims() (dciTokenClaims, bool) {
-	if fileKey := currentAPIKey(); fileKey.source == apiKeyFileEnvName {
-		return parseTokenClaims(fileKey.key)
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		return parseTokenClaims(apiKey.key)
 	}
 	if cli.Cache == nil {
 		return dciTokenClaims{}, false
@@ -2164,6 +2147,9 @@ func registerAuthCommands(configDir string) {
 			if apiKey := currentAPIKey(); apiKey.configured() {
 				return fmt.Errorf("logout has no effect when %s is set; unset the environment variable instead", apiKey.source)
 			}
+			// First, so that a browser sign-in still under way can't save a
+			// session after this clears it.
+			stopGatewayLogin(realCacheDir())
 			profile := viper.GetString("rsh-profile")
 			key := "dci:" + profile
 			cli.Cache.Set(key+".token", "")

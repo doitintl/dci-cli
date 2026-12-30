@@ -275,7 +275,7 @@ func aiSessionCatalog() []aiCatalogEntry {
 	}
 	for _, command := range cli.Root.Commands() {
 		if command.Hidden || command.Name() == "dci" || command.Name() == "help" ||
-			command.Name() == "completion" || command.Name() == "ai" {
+			command.Name() == "completion" || command.Name() == "ai" || command.Name() == "flextokens" {
 			continue
 		}
 		entries = append(entries, aiCatalogWalk(command, "")...)

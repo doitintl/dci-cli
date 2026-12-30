@@ -250,12 +250,16 @@ func consoleCustomerResolutionError(response *http.Response) error {
 }
 
 func openInBrowser(url string) error {
+	return browserCommand(url).Start()
+}
+
+func browserCommand(url string) *exec.Cmd {
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", url).Start()
+		return exec.Command("open", url)
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
-		return exec.Command("xdg-open", url).Start()
+		return exec.Command("xdg-open", url)
 	}
 }

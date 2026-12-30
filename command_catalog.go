@@ -231,8 +231,9 @@ func buildCommandCatalog(api cli.API) commandCatalog {
 		// "ai" stays out of the machine catalog: it is the interactive agent
 		// session itself — an external agent driving it would nest agents
 		// (the session's own tool layer deny-lists it for the same reason).
+		// "flextokens" stays out because it prints the user's access token.
 		if command.Hidden || command.Name() == "dci" || command.Name() == "help" ||
-			command.Name() == "completion" || command.Name() == "ai" {
+			command.Name() == "completion" || command.Name() == "ai" || command.Name() == "flextokens" {
 			continue
 		}
 		entries = append(entries, localCatalogEntries(command, nil)...)

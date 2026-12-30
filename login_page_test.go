@@ -97,6 +97,33 @@ func TestLoginCallbackServeHTTP(t *testing.T) {
 	}
 }
 
+// dci login may take the port over from a dci flextokens listener, whose browser tab and helpers can still call it.
+func TestLoginCallbackIgnoresGatewayLeftovers(t *testing.T) {
+	c := make(chan string, 5)
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, gatewayCallbackPath+"example-state?code=example-code", nil),
+		httptest.NewRequest(http.MethodGet, gatewayCallbackPath+"example-state?error=access_denied", nil),
+		httptest.NewRequest(http.MethodPost, "/pending?browser=1", nil),
+		httptest.NewRequest(http.MethodGet, "/favicon.ico", nil),
+		httptest.NewRequest(http.MethodPost, "/?code=example-code", nil),
+	} {
+		response := httptest.NewRecorder()
+		loginCallbackHandler{c: c}.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound || len(c) != 0 {
+			t.Errorf("%s %s returned %d and ended the login: %v", request.Method, request.URL, response.Code, len(c) != 0)
+		}
+	}
+}
+
+func TestLoginCallbackAcceptsACustomPath(t *testing.T) {
+	c := make(chan string, 1)
+	request := httptest.NewRequest(http.MethodGet, "/oauth/callback/desktop?code=example-code", nil)
+	loginCallbackHandler{c: c, path: "/oauth/callback/desktop"}.ServeHTTP(httptest.NewRecorder(), request)
+	if len(c) != 1 || <-c != "example-code" {
+		t.Error("the configured callback did not deliver its code")
+	}
+}
+
 func TestLoginPagesAreSelfContained(t *testing.T) {
 	cases := []struct {
 		name string
@@ -730,6 +757,8 @@ func TestTokenFailsFastOnBusyCallbackPort(t *testing.T) {
 	}
 	t.Cleanup(func() { blocker.Close() })
 	stubLoginFlow(t, "")
+	// Token asks a dci flextokens listener to step aside: never the developer's own.
+	t.Setenv("DCI_CACHE_DIR", t.TempDir())
 
 	ac := &authorizationCodeTokenSource{
 		AuthorizeURL: "https://console.example.com/sign-in/oauth",
