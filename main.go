@@ -818,7 +818,6 @@ func run() (exitCode int) {
 	viper.Set("rsh-header", []string{"user-agent:" + buildUserAgent(agentUAMode)})
 
 	cli.Load("dci", cli.Root)
-	applyAPIKeyAuth()
 	brandRootCommand()
 	brandDCIRootCommand()
 	registerStatusCommands(configDir)
@@ -1976,25 +1975,6 @@ func registerVersionCommand() {
 	})
 }
 
-// applyAPIKeyAuth preserves the existing DCI_API_KEY cache path. A file
-// credential is applied by authorizationCodeHandler instead: spec and help
-// refreshes write the restish cache, so putting the mounted secret there
-// would create a second on-disk copy and could defeat rotation.
-func applyAPIKeyAuth() {
-	resolution := currentAPIKey()
-	apiKey := resolution.key
-	if resolution.source != apiKeyEnvName || apiKey == "" {
-		return
-	}
-
-	profile := viper.GetString("rsh-profile")
-	key := "dci:" + profile
-	cli.Cache.Set(key+".token", apiKey)
-	cli.Cache.Set(key+".type", "Bearer")
-	cli.Cache.Set(key+".expires", "9999-12-31T23:59:59Z")
-	cli.Cache.Set(key+".refresh", "")
-}
-
 func authSource() string {
 	if apiKey := currentAPIKey(); apiKey.configured() {
 		return "API key (" + apiKey.source + ")"
@@ -2069,8 +2049,8 @@ type dciTokenClaims struct {
 }
 
 func cachedTokenClaims() (dciTokenClaims, bool) {
-	if fileKey := currentAPIKey(); fileKey.source == apiKeyFileEnvName {
-		return parseTokenClaims(fileKey.key)
+	if apiKey := currentAPIKey(); apiKey.configured() {
+		return parseTokenClaims(apiKey.key)
 	}
 	if cli.Cache == nil {
 		return dciTokenClaims{}, false

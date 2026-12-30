@@ -278,6 +278,14 @@ func aiDCIBearer(ctx context.Context) (string, error) {
 	if cache == nil {
 		return "", nil
 	}
+	return renewDCISession(ctx, cache)
+}
+
+// renewDCISession returns the access token in cache, which was loaded from
+// cache.json, renewing and saving it first when it has expired. It is empty
+// when nobody is signed in, and errAIDCISessionExpired means they have to
+// sign in again. dci flextokens shares it with aiDCIBearer.
+func renewDCISession(ctx context.Context, cache *viper.Viper) (string, error) {
 	bearer := strings.TrimSpace(cache.GetString(aiDCICacheKey + ".token"))
 	if bearer == "" {
 		return "", nil
@@ -293,9 +301,48 @@ func aiDCIBearer(ctx context.Context) (string, error) {
 		return "", errAIDCISessionExpired
 	}
 	token, err := aiRefreshDCIToken(ctx, refresh)
+	// A logout, login or another process's renewal may have changed the
+	// session during the request. That change wins: this response belongs to
+	// a session that is gone, and so does a refusal of its refresh token.
+	current, readErr := readDCICache(cache.ConfigFileUsed())
+	if readErr != nil {
+		return "", readErr
+	}
+	for _, key := range []string{".token", ".refresh"} {
+		if current.GetString(aiDCICacheKey+key) != cache.GetString(aiDCICacheKey+key) {
+			return renewDCISession(ctx, current)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
+	if err := saveDCISession(current, token); err != nil {
+		// Failing here rather than using the token: a rotated refresh token
+		// that never reached disk would be lost, and the next refresh would
+		// fail with a misleading "run dci login".
+		return "", fmt.Errorf("could not save the renewed DoiT session: %w", err)
+	}
+	return token.accessToken, nil
+}
+
+// readDCICache loads the browser session in a cache.json into a private viper.
+// A missing file is an empty cache: nobody is signed in.
+func readDCICache(path string) (*viper.Viper, error) {
+	cache := viper.New()
+	cache.SetConfigFile(path)
+	if err := cache.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("could not read the DCI credential cache")
+	}
+	// Earlier versions saved DCI_API_KEY here as a session that ends in the
+	// year 9999. It is not a browser session.
+	if cache.GetTime(aiDCICacheKey+".expires").UTC().Year() == 9999 {
+		cache.Set(aiDCICacheKey+".token", "")
+	}
+	return cache, nil
+}
+
+// saveDCISession writes token to the cache.json that cache was loaded from.
+func saveDCISession(cache *viper.Viper, token aiDCIToken) error {
 	// Same keys and shapes restish's TokenHandler writes, so ordinary
 	// commands read this token back unchanged.
 	cache.Set(aiDCICacheKey+".expires", token.expiry)
@@ -306,13 +353,31 @@ func aiDCIBearer(ctx context.Context) (string, error) {
 		// stays valid; keep it.
 		cache.Set(aiDCICacheKey+".refresh", token.refreshToken)
 	}
-	if err := cache.WriteConfig(); err != nil {
-		// Failing here rather than using the token: a rotated refresh token
-		// that never reached disk would be lost, and the next refresh would
-		// fail with a misleading "run dci login".
-		return "", fmt.Errorf("could not save the renewed DoiT session: %w", err)
+	data, err := json.Marshal(cache.AllSettings())
+	if err != nil {
+		return err
 	}
-	return token.accessToken, nil
+	// Atomic, because other dci processes read and renew the same file.
+	return writeFileAtomic(cache.ConfigFileUsed(), data)
+}
+
+// writeFileAtomic replaces path in one step with a file only the user can
+// read, creating its directory if needed.
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, ".dci-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 const aiDCICacheKey = "dci:default" // main.go pins the restish profile to "default"
@@ -380,6 +445,9 @@ func aiDCIOAuthParams() map[string]string {
 		params["token_url"] = dciOAuthTokenURL
 		params["client_id"] = dciOAuthClientID
 	}
+	if strings.TrimSpace(params["authorize_url"]) == "" {
+		params["authorize_url"] = dciOAuthAuthorizeURL
+	}
 	return params
 }
 
@@ -414,6 +482,9 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 		"refresh_token": {refresh},
 		"scope":         {strings.Join(strings.Split(params["scopes"], ","), " ")},
 	}
+	if secret := params["client_secret"]; secret != "" {
+		form.Set("client_secret", secret)
+	}
 	for k, v := range params {
 		switch k {
 		case "client_id", "client_secret", "scopes", "authorize_url", "token_url", "redirect_url":
@@ -421,15 +492,27 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 			form.Set(k, v) // custom endpoint params, as restish copies them
 		}
 	}
+	return requestDCIToken(ctx, params["token_url"], form)
+}
+
+// dciTokenClient does not follow redirects, which could hand the refresh token
+// or sign-in code in the request to another host.
+var dciTokenClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// requestDCIToken sends one token request, bounded by ctx and
+// aiDCIRefreshTimeout.
+func requestDCIToken(ctx context.Context, tokenURL string, form url.Values) (aiDCIToken, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, aiDCIRefreshTimeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, params["token_url"], strings.NewReader(form.Encode()))
+	request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return aiDCIToken{}, err
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "application/json")
-	response, err := http.DefaultClient.Do(request)
+	response, err := dciTokenClient.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return aiDCIToken{}, ctx.Err()
@@ -439,10 +522,17 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 	defer func() { _ = response.Body.Close() }()
 	switch {
 	case response.StatusCode == http.StatusOK:
-	case response.StatusCode >= 400 && response.StatusCode < 500 &&
-		response.StatusCode != http.StatusRequestTimeout && response.StatusCode != http.StatusTooManyRequests:
+	case response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnauthorized:
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&refusal)
+		switch refusal.Error {
+		case "invalid_client", "unauthorized_client", "invalid_request", "invalid_scope", "unsupported_grant_type":
+			// The settings in apis.json are wrong. Signing in again won't help.
+			return aiDCIToken{}, fmt.Errorf("the DoiT sign-in service refused this client (%s) — check the auth settings in apis.json", refusal.Error)
+		}
 		// invalid_grant and friends: the refresh token is revoked or expired.
-		// 408 and 429 are transient and fall through to the retry message.
 		return aiDCIToken{}, errAIDCISessionExpired
 	default:
 		return aiDCIToken{}, fmt.Errorf("the DoiT sign-in service could not renew your session (%s) — try again shortly", response.Status)
@@ -461,16 +551,26 @@ func aiRefreshDCIToken(ctx context.Context, refresh string) (aiDCIToken, error) 
 	if expiry.IsZero() {
 		expiry = time.Now().Add(time.Duration(decoded.ExpiresIn) * time.Second)
 	}
+	accessToken := strings.TrimSpace(decoded.AccessToken)
+	if !validDCIAccessToken(accessToken) || !expiry.After(time.Now()) {
+		return aiDCIToken{}, errors.New("the DoiT sign-in service returned an unusable access token — try again shortly")
+	}
 	tokenType := decoded.TokenType
 	if tokenType == "" {
 		tokenType = "Bearer" // oauth2.Token.Type()'s default, which restish stores
 	}
 	return aiDCIToken{
-		accessToken:  strings.TrimSpace(decoded.AccessToken),
+		accessToken:  accessToken,
 		tokenType:    tokenType,
 		refreshToken: decoded.RefreshToken,
 		expiry:       expiry,
 	}, nil
+}
+
+// validDCIAccessToken reports whether token is one line of visible ASCII, which
+// is all a bearer token can hold.
+func validDCIAccessToken(token string) bool {
+	return !strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' })
 }
 
 // fetchAIProvidedToken calls the vend endpoint with the same bearer every

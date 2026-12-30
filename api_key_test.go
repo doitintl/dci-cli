@@ -386,10 +386,6 @@ func TestAPIKeyConsumersUseFileKey(t *testing.T) {
 	t.Cleanup(func() { viper.Set("rsh-profile", previousProfile) })
 	useAPIKeyTestEnv(t, "", writeAPIKeyTestFile(t, apiKeyTestFileKey+"\n"))
 
-	applyAPIKeyAuth()
-	if token := cli.Cache.GetString("dci:default.token"); token != "" {
-		t.Fatal("file key must not be copied to the persistent cache")
-	}
 	if source := authSource(); source != "API key (DCI_API_KEY_FILE)" {
 		t.Fatalf("authSource() = %q", source)
 	}
