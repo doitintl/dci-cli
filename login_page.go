@@ -690,7 +690,10 @@ func (h *authorizationCodeHandler) OnRequest(request *http.Request, key string, 
 		return apiKey.err
 	}
 	if request.Header.Get("Authorization") == "" {
-		if apiKey.source == apiKeyFileEnvName {
+		// Straight from the environment or file, never through cli.Cache: spec
+		// and help refreshes write that to disk, which would leave a copy of
+		// the key there in place of the OAuth session.
+		if apiKey.configured() {
 			request.Header.Set("Authorization", "Bearer "+apiKey.key)
 			return nil
 		}
