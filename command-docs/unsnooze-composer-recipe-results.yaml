@@ -1,0 +1,24 @@
+command: unsnooze-composer-recipe-results
+
+arguments:
+  recipeId: >-
+    Recipe ID as shown by `dci list-composer-recipes` (the `id` field).
+
+examples:
+  - description: End the snooze on one finding.
+    command: "dci unsnooze-composer-recipe-results <recipe-id> resultIds: [1001]"
+    output: "`resultCount`, the number of findings the call applied to."
+  - description: End it on several findings of the same recipe.
+    command: "dci unsnooze-composer-recipe-results <recipe-id> resultIds: [1001, 1002]"
+
+notes: |
+  Clears the snooze reason and end date; findings that are not resolved count as active again.
+  One call takes 1 to 100 result IDs. If any ID does not belong to the recipe, the call returns
+  `404` and changes nothing. IDs that are not snoozed are accepted and stay as they are.
+
+  The API has no dry run for this command: `--dry-run` only prints what the CLI would run and
+  does not check the IDs. Requires the Cloud Insights Manager permission and Composer in your plan.
+
+related: [snooze-composer-recipe-results, list-composer-recipe-results, list-composer-recipes]
+
+keywords: [cloud insights, reactivate, unmute]

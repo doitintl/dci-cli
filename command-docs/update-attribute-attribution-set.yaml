@@ -1,0 +1,24 @@
+command: update-attribute-attribution-set
+
+arguments:
+  attributionSetId: >-
+    The `attributionSetId` of an attribution, as shown by `dci list-attribute-attribution-sets`.
+
+examples:
+  - description: Rename an attribution; its description stays as it is.
+    command: 'dci update-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)" name: "Cost by team"'
+    output: Exit code 0 and no output; `dci get-attribute-attribution-set <attribution-set-id>` shows the new name.
+  - description: Change the description too (`name` is always required).
+    command: >-
+      dci update-attribute-attribution-set <attribution-set-id> --idempotency-key "$(uuidgen)"
+      name: "Cost by team", description: "Splits Compute Engine cost by the team tag"
+  - description: Check a new name without saving it.
+    command: 'dci update-attribute-attribution-set <attribution-set-id> --dry-run name: "Cost by team"'
+
+notes: |
+  This changes only the name and description, not the rules or the cost. To change the rules, use
+  `dci create-attribute-attribution-set-version`. Requires an Attribute editor or admin role.
+
+related: [get-attribute-attribution-set, create-attribute-attribution-set-version, list-attribute-attribution-sets]
+
+keywords: [rename]

@@ -1,0 +1,23 @@
+command: get-composer-resource-class-schema
+
+arguments:
+  resourceClass: >-
+    Resource class as shown by `dci list-composer-resource-classes`, for example `awsEC2Instance`.
+
+examples:
+  - description: Everything a recipe can check on EC2 instances.
+    command: "dci get-composer-resource-class-schema awsEC2Instance --output json"
+  - description: Only the property keys with their types and operators.
+    command: >-
+      dci get-composer-resource-class-schema awsEC2Instance --output json
+      | jq '.item.properties[] | {key, type, operators}'
+  - description: Include descriptions; the response can be very large.
+    command: "dci get-composer-resource-class-schema awsEC2Instance --view full --output json"
+
+notes: |
+  Copy each `key` into the recipe unchanged. Tag, cost, event and vulnerability filters are not
+  listed; build recipes that need them in the DoiT Console.
+
+related: [list-composer-resource-classes, create-composer-recipe]
+
+keywords: [cloud insights, properties, metrics, relations]
